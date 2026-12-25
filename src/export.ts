@@ -1,12 +1,14 @@
 import { App, TFile, normalizePath, resolveSubpath } from "obsidian";
 import { makeDocx } from "./docx";
-import { toLatex } from "./latex";
+import { LatexOptions, toLatex } from "./latex";
 import { PageDoc, buildPageDoc, standaloneHtml } from "./page";
 import { layoutPages, onPage, outlineOf, sliceElement } from "./paginate";
 import { PdfWriter } from "./pdf";
 import { MAX_PIXELS, canvasBytes, freeCanvas, rasterize } from "./raster";
-import { cleanSource, renderNote, titleNeeded } from "./render";
-import { ExportSettings, PAGE_SIZES } from "./settings";
+import { cleanSource, renderNote, titleNeeded, withoutTitle } from "./render";
+import { dropNoteEmbeds, noteHead, plain } from "./note";
+import { isPandocTemplate, partialNames } from "./pandoc";
+import { ExportJob, ExportSettings, PAGE_SIZES, qualityOf } from "./settings";
 import { fixSvg } from "./svg";
 import { DEFAULT_TEMPLATE, fillTemplate, templateFiles, templateSource } from "./template";
 import { Progress, bufToBase64, mimeFor, stripControl } from "./util";
@@ -22,9 +24,11 @@ export function pageGeometry(s: ExportSettings) {
 	return { w, h, margin, cw: w - margin * 2, ch: h - margin * 2 };
 }
 
-export async function exportNote(app: App, file: TFile, s: ExportSettings, progress: Progress): Promise<ExportResult> {
-	const md = cleanSource(await app.vault.read(file));
-	const title = file.basename;
+export async function exportNote(app: App, file: TFile, s: ExportJob, progress: Progress): Promise<ExportResult> {
+	let md = cleanSource(await app.vault.read(file));
+	if (!s.includeEmbeds) md = dropNoteEmbeds(app, file, md);
+	const name = file.basename, head = noteHead(app, file, s);
+	const title = head.title || name, author = head.authors.join(", ");
 	const geo = pageGeometry(s);
 	let outputs: Output[] = [];
 	let warnings: string[] = [];
@@ -32,18 +36,18 @@ export async function exportNote(app: App, file: TFile, s: ExportSettings, progr
 
 	if (s.format === "tex") ({ outputs, warnings } = await latex(app, file, md, s, progress));
 	else {
-		const snap = await renderNote(app, file, fixSvg(md), s, geo.cw, progress);
+		const snap = await renderNote(app, file, fixSvg(md), s, { title: head.title, author }, geo.cw, progress);
 		warnings = snap.warnings;
 		progress.set("Laying out…");
 		const paged = s.format === "pdf" || s.format === "docx";
 		const p = await buildPageDoc(app, snap, geo.cw, paged ? geo.ch - 8 : Infinity, s.fontSize, s.useSnippets);
 		try {
-			if (s.format === "html") outputs = [{ name: title + ".html", blob: new Blob([standaloneHtml(p, title)], { type: "text/html" }) }];
+			if (s.format === "html") outputs = [{ name: name + ".html", blob: new Blob([standaloneHtml(p, title, author)], { type: "text/html" }) }];
 			else if (s.format === "docx") {
-				const d = await makeDocx(p, title, geo, s.fontSize, progress);
-				outputs = [{ name: title + ".docx", blob: d.blob }];
-			} else if (s.format === "png") outputs = await png(p, title, s, progress);
-			else { const r = await pdf(p, title, s, geo, progress); pages = r.pages; outputs = [{ name: title + ".pdf", blob: r.blob }]; }
+				const d = await makeDocx(p, { title, author }, geo, s.fontSize, progress);
+				outputs = [{ name: name + ".docx", blob: d.blob }];
+			} else if (s.format === "png") outputs = await png(p, name, s, progress);
+			else { const r = await pdf(p, { title, author }, s, geo, progress); pages = r.pages; warnings.push(...r.warnings); outputs = [{ name: name + ".pdf", blob: r.blob }]; }
 		} finally { p.destroy(); }
 	}
 	progress.check();
@@ -53,12 +57,14 @@ export async function exportNote(app: App, file: TFile, s: ExportSettings, progr
 	return { files, blobs: outputs, warnings: Array.from(new Set(warnings)), pages };
 }
 
-export async function pdf(p: PageDoc, title: string, s: ExportSettings, geo: ReturnType<typeof pageGeometry>, progress: Progress) {
+export async function pdf(p: PageDoc, meta: { title: string; author: string }, s: ExportSettings, geo: ReturnType<typeof pageGeometry>, progress: Progress) {
 	const bg = p.win.getComputedStyle(p.doc.body).backgroundColor;
 	const paper = !bg || bg === "rgba(0, 0, 0, 0)" || bg === "transparent" ? "#ffffff" : bg;
 	const ink = p.win.getComputedStyle(p.doc.body).color;
 	const layout = layoutPages(p, geo.ch, true);
-	const scale = Math.min(parseFloat(s.quality), Math.sqrt(MAX_PIXELS / (geo.w * geo.h)));
+	const quality = qualityOf(s), warnings: string[] = [];
+	const scale = Math.min(quality.scale, Math.sqrt(MAX_PIXELS / (geo.w * geo.h)));
+	if (scale < quality.scale) warnings.push(`Pages were drawn at ${Math.round(scale * 96)} dpi, the most this device can handle at this page size. You asked for ${Math.round(quality.scale * 96)} dpi.`);
 	const out = new PdfWriter(geo.w, geo.h);
 	const total = layout.slices.length;
 	for (let i = 0; i < total; i++) {
@@ -88,14 +94,14 @@ export async function pdf(p: PageDoc, title: string, s: ExportSettings, geo: Ret
 			const tw = ctx.measureText(label).width / scale;
 			text.push({ text: label, x: geo.w / 2 - tw / 2, y: geo.h - geo.margin / 2 - 6, w: tw, h: 12 });
 		}
-		out.addPage({ jpeg: await canvasBytes(page, "image/jpeg", 0.92), pxW: page.width, pxH: page.height, text, links });
+		out.addPage({ jpeg: await canvasBytes(page, "image/jpeg", quality.jpeg), pxW: page.width, pxH: page.height, text, links });
 		freeCanvas(page);
 	}
-	return { blob: out.finish(title, outlineOf(layout, geo.margin)), pages: total };
+	return { blob: out.finish(meta, outlineOf(layout, geo.margin)), pages: total, warnings };
 }
 
 async function png(p: PageDoc, title: string, s: ExportSettings, progress: Progress): Promise<Output[]> {
-	const pad = 24, scale = parseFloat(s.quality);
+	const pad = 24, scale = qualityOf(s).scale;
 	const bg = p.win.getComputedStyle(p.doc.body).backgroundColor;
 	const maxH = Math.floor(Math.min(MAX_PIXELS / (scale * scale * (p.width + pad * 2)), 16000 / scale)) - pad * 2;
 	const layout = layoutPages(p, maxH, false);
@@ -123,18 +129,20 @@ async function png(p: PageDoc, title: string, s: ExportSettings, progress: Progr
 	return out;
 }
 
-async function latex(app: App, file: TFile, md: string, s: ExportSettings, progress: Progress): Promise<{ outputs: Output[]; warnings: string[] }> {
+async function latex(app: App, file: TFile, md: string, s: ExportJob, progress: Progress): Promise<{ outputs: Output[]; warnings: string[] }> {
 	progress.set("Converting to LaTeX…");
 	const found = s.texTemplate ? app.vault.getAbstractFileByPath(s.texTemplate) : null;
 	const chosen = found instanceof TFile ? found : null;
 	if (s.texTemplate && !chosen) throw new Error(`LaTeX template not found: ${s.texTemplate}`);
 	let template = chosen ? templateSource(await app.vault.read(chosen), chosen.extension === "md") : DEFAULT_TEMPLATE;
-	const properties = (app.metadataCache.getFileCache(file)?.frontmatter || {}) as Record<string, unknown>;
-	const title = typeof properties.title === "string" && properties.title.trim() ? properties.title.trim() : file.basename;
-	if (!chosen && !s.showTitle) template = template.replace(/^\\(title|author|date)\{.*\n/gm, "").replace("\\maketitle\n", "");
+	const pandoc = isPandocTemplate(template);
+	const { title, authors, properties } = noteHead(app, file, s);
+	if (!chosen && !title) template = template.replace(/^\\(title|author|date)\{.*\n/gm, "").replace("\\maketitle\n", authors.length ? "{{author}}\n" : "");
+	const dir = chosen?.parent && chosen.parent.path !== "/" ? chosen.parent.path + "/" : "";
+	const { partials, missing } = pandoc ? await loadPartials(app, dir, template, chosen!.extension) : { partials: new Map<string, string>(), missing: [] };
 	// The template prints the title, so a matching first heading would repeat it.
-	let source = md;
-	if (/\{\{\s*title\s*\}\}|\$title\$/i.test(template) && (!titleNeeded(md, title) || !titleNeeded(md, file.basename))) source = md.replace(/^\s*#\s+.*(?:\r?\n|$)/, "");
+	const printed = title && /\{\{\s*title\s*\}\}|\$\s*title\s*\$|\$\{\s*title\s*\}/i.test([template, ...partials.values()].join("\n"));
+	const source = printed && (!titleNeeded(md, title) || !titleNeeded(md, file.basename)) ? withoutTitle(md) : md;
 
 	const images = new Map<string, TFile | string>();
 	const names = new Map<string, string>();
@@ -146,8 +154,10 @@ async function latex(app: App, file: TFile, md: string, s: ExportSettings, progr
 		images.set(n, from);
 		return n;
 	};
-	const conv = toLatex(await expandEmbeds(app, file, source), {
-		numbered: s.texNumbered,
+	const options: LatexOptions = {
+		// Pandoc always writes \section, and its templates turn the numbers off themselves.
+		numbered: s.texNumbered || (pandoc && /numbersections/.test([template, ...partials.values()].join("\n"))),
+		footnotes: s.includeFootnotes,
 		svg: (code) => add("svg:" + code, code, "png"),
 		image(target) {
 			let t = target.split(/[?#]/)[0];
@@ -155,12 +165,14 @@ async function latex(app: App, file: TFile, md: string, s: ExportSettings, progr
 			const f = app.metadataCache.getFirstLinkpathDest(t, file.path);
 			return f ? add(f.path, f, /^(png|jpe?g)$/i.test(f.extension) ? f.extension.toLowerCase() : "png") : null;
 		},
-	});
+	};
+	const conv = toLatex(await expandEmbeds(app, file, source), options);
 	const filled = fillTemplate(template, {
 		content: conv.body, extra: conv.preamble, paper: s.pageSize, margin: `${s.marginMm}mm${s.landscape ? ",landscape" : ""}`,
-		title, author: s.author, properties,
+		title, authors, properties, numbered: s.texNumbered, partials, convert: (t) => toLatex(t, options).body,
 	});
 	const warnings = [...conv.warnings, ...filled.warnings];
+	if (missing.length) warnings.push(`This Pandoc template includes other files, which were not found next to it: ${missing.join(", ")}. Those parts were left out.`);
 	let tex = filled.tex;
 	const entries: ZipEntry[] = [];
 	for (const [n, from] of images) {
@@ -192,10 +204,12 @@ async function latex(app: App, file: TFile, md: string, s: ExportSettings, progr
 		}
 	}
 	// Class files, logos and similar that sit next to the template.
+	const named = new Set(Object.values(properties).flat().map(plain));
 	if (chosen) {
-		const dir = chosen.parent && chosen.parent.path !== "/" ? chosen.parent.path + "/" : "";
-		for (const name of templateFiles(template)) {
-			const path = normalizePath(dir + name);
+		for (const name of templateFiles(filled.shell)) {
+			let path = normalizePath(dir + name);
+			// A logo or bibliography named in a note property can be anywhere in the vault.
+			if (named.has(name) && !(await app.vault.adapter.exists(path))) path = app.metadataCache.getFirstLinkpathDest(name, file.path)?.path || path;
 			if (path === chosen.path || entries.some((e) => e.name === name)) continue;
 			const st = await app.vault.adapter.stat(path);
 			if (st && st.type === "file") entries.push({ name, data: new Uint8Array(await app.vault.adapter.readBinary(path)) });
@@ -204,6 +218,24 @@ async function latex(app: App, file: TFile, md: string, s: ExportSettings, progr
 	if (!entries.length) return { outputs: [{ name: file.basename + ".tex", blob: new Blob([tex], { type: "text/x-tex" }) }], warnings };
 	entries.unshift({ name: "main.tex", data: tex });
 	return { outputs: [{ name: file.basename + " (LaTeX).zip", blob: makeZip(entries) }], warnings };
+}
+
+/** Reads the files that a Pandoc template includes with $name()$. Like Pandoc, looks for them next to the template. */
+async function loadPartials(app: App, dir: string, template: string, ext: string): Promise<{ partials: Map<string, string>; missing: string[] }> {
+	const partials = new Map<string, string>(), missing: string[] = [];
+	const queue = partialNames(template);
+	for (let name = queue.shift(); name; name = queue.shift()) {
+		if (partials.has(name)) continue;
+		partials.set(name, "");
+		const tries = name.split("/").includes("..") ? [] : /\.\w+$/.test(name) ? [name] : [ext, "latex", "tex", "md"].map((e) => `${name}.${e}`);
+		let found = "";
+		for (const t of tries) if (!found && (await app.vault.adapter.exists(normalizePath(dir + t)))) found = normalizePath(dir + t);
+		if (!found) { missing.push(name); continue; }
+		const text = templateSource(await app.vault.adapter.read(found), found.endsWith(".md")).replace(/\r\n?/g, "\n");
+		partials.set(name, text);
+		queue.push(...partialNames(text));
+	}
+	return { partials, missing };
 }
 
 /** Makes SVG code loadable as a picture: valid XML, with a namespace and a size. */

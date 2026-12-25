@@ -18,6 +18,8 @@ body { background: var(--background-primary) !important; color: var(--text-norma
 .note-exporter-doc .markdown-preview-view { overflow: visible !important; height: auto !important; max-height: none !important; }
 .note-exporter-doc mjx-container { overflow: visible !important; }
 .note-exporter-missing { display: inline-block; border: 1px dashed currentColor; border-radius: 4px; padding: 2px 8px; opacity: .7; font-size: .9em; }
+.note-exporter-author { color: var(--text-muted); }
+h1 + .note-exporter-author, .el-h1 + .note-exporter-author { margin-top: -0.4em; }
 .page-break { height: 0; border: 0; margin: 0; }
 `;
 
@@ -198,7 +200,7 @@ function fitWide(root: HTMLElement, width: number) {
 	});
 }
 
-export function standaloneHtml(p: PageDoc, title: string): string {
+export function standaloneHtml(p: PageDoc, title: string, author: string): string {
 	const body = p.doc.body;
 	const style = (body.getAttribute("style") || "").replace(/"/g, "&quot;");
 	return `<!DOCTYPE html>
@@ -206,7 +208,7 @@ export function standaloneHtml(p: PageDoc, title: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)}</title>
+<title>${escapeHtml(title)}</title>${author ? `\n<meta name="author" content="${escapeHtml(author)}">` : ""}
 <style>
 ${p.css.replace(/<\/style/gi, "<\\/style")}
 .note-exporter-doc { max-width: 820px !important; margin: 0 auto !important; padding: 24px 20px !important; box-sizing: border-box; }

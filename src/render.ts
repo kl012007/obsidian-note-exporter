@@ -1,5 +1,5 @@
-import { App, Component, MarkdownRenderer, TFile, loadMathJax, requestUrl } from "obsidian";
-import { ExportSettings } from "./settings";
+import { App, Component, MarkdownRenderer, Platform, TFile, loadMathJax, requestUrl } from "obsidian";
+import { ExportSettings, qualityOf } from "./settings";
 import { Progress, bufToBase64, mimeFor, nextFrame, sleep, withTimeout, escapeHtml } from "./util";
 
 export interface Snapshot {
@@ -19,6 +19,9 @@ export function titleNeeded(md: string, title: string): boolean {
 	const m = /^\s*#\s+(.+?)\s*#*\s*(?:\r?\n|$)/.exec(md);
 	return !(m && m[1].trim().toLowerCase() === title.trim().toLowerCase());
 }
+
+/** The note without the heading it starts with. */
+export const withoutTitle = (md: string) => md.replace(/^\s*#\s+.*(?:\r?\n|$)/, "");
 
 /** Lets us recover TeX source from rendered math, for searching and copying equations in the PDF. */
 function captureTex(): () => void {
@@ -87,7 +90,7 @@ async function settle(host: HTMLElement, maxMs: number, progress: Progress): Pro
 	} finally { obs.disconnect(); progress.skippable(false); }
 }
 
-export async function renderNote(app: App, file: TFile, md: string, s: ExportSettings, widthPx: number, progress: Progress): Promise<Snapshot> {
+export async function renderNote(app: App, file: TFile, md: string, s: ExportSettings, head: { title: string; author: string }, widthPx: number, progress: Progress): Promise<Snapshot> {
 	const warnings: string[] = [];
 	const comp = new Component();
 	comp.load();
@@ -105,13 +108,23 @@ export async function renderNote(app: App, file: TFile, md: string, s: ExportSet
 		releaseTex = captureTex();
 		// Mermaid and others read the theme while they draw, so switch before rendering.
 		if (swap) setTheme(wantDark);
-		if (s.showTitle && titleNeeded(md, file.basename)) {
-			const h = document.createElement("h1");
-			h.textContent = file.basename;
-			host.appendChild(h);
-		}
 		progress.set("Rendering…");
-		await MarkdownRenderer.render(app, md, host, file.path, comp);
+		const own = !head.title || !titleNeeded(md, head.title);
+		// A heading with the file name would repeat the title that was chosen instead.
+		await MarkdownRenderer.render(app, own || titleNeeded(md, file.basename) ? md : withoutTitle(md), host, file.path, comp);
+		const start = host.firstElementChild;
+		let above = start && (start.matches("h1") || start.firstElementChild?.matches("h1")) ? start : null;
+		if (!own) {
+			above = document.createElement("h1");
+			above.textContent = head.title;
+			host.prepend(above);
+		}
+		if (head.author) {
+			const by = document.createElement("p");
+			by.className = "note-exporter-author";
+			by.textContent = head.author;
+			if (above) above.after(by); else host.prepend(by);
+		}
 		// Attach only now, in one step: TikZJax loses diagrams that enter the page more than once.
 		body.appendChild(host);
 		await nextFrame();
@@ -119,7 +132,10 @@ export async function renderNote(app: App, file: TFile, md: string, s: ExportSet
 		if (left && left !== "TikZ diagrams") warnings.push(`Stopped waiting for ${left}. Some content may be missing.`);
 		if (document.fonts) await withTimeout(document.fonts.ready, 5000, "Fonts").catch(() => {});
 		progress.set("Collecting images…");
-		const root = await snapshot(app, file, host, warnings, progress);
+		if (!s.includeFootnotes) host.querySelectorAll(".footnote-ref, .footnotes").forEach((e) => e.remove());
+		const drawn = s.format === "pdf" || s.format === "png";
+		const maxImage = drawn && !Platform.isMobile ? Math.max(2000, Math.round(widthPx * qualityOf(s).scale)) : 2000;
+		const root = await snapshot(app, file, host, warnings, progress, maxImage);
 		return {
 			root, warnings,
 			bodyClass: body.className.split(/\s+/).filter((c) => !/^(is-(mobile|phone|tablet|ios|android|focused|fullscreen|hidden-frameless|frameless|maximized|translucent)|mod-(macos|windows|linux)|show-.*|emulate-mobile)$/.test(c)).join(" "),
@@ -139,7 +155,7 @@ const REMOVE = [
 	"mjx-assistive-mml", ".note-exporter-skip",
 ].join(",");
 
-async function snapshot(app: App, file: TFile, host: HTMLElement, warnings: string[], progress: Progress): Promise<HTMLElement> {
+async function snapshot(app: App, file: TFile, host: HTMLElement, warnings: string[], progress: Progress, maxImage: number): Promise<HTMLElement> {
 	const root = host.cloneNode(true) as HTMLElement;
 	root.className = "note-exporter-doc markdown-preview-view markdown-rendered";
 	root.removeAttribute("style");
@@ -190,7 +206,7 @@ async function snapshot(app: App, file: TFile, host: HTMLElement, warnings: stri
 	const cache = new Map<string, Promise<string>>();
 	const load = (src: string) => {
 		let p = cache.get(src);
-		if (!p) cache.set(src, (p = inlineImage(app, file, src, byUrl)));
+		if (!p) cache.set(src, (p = inlineImage(app, file, src, byUrl, maxImage)));
 		return p;
 	};
 	for (const img of Array.from(root.querySelectorAll<HTMLImageElement>("img"))) {
@@ -229,7 +245,7 @@ function errorNote(text: string): HTMLElement {
 	return e;
 }
 
-async function inlineImage(app: App, file: TFile, src: string, byUrl: Map<string, TFile>): Promise<string> {
+async function inlineImage(app: App, file: TFile, src: string, byUrl: Map<string, TFile>, maxImage: number): Promise<string> {
 	let buf: ArrayBuffer, type = mimeFor(src);
 	const local = byUrl.get(src.split("?")[0]) || (/^[a-z][a-z0-9+.-]*:/i.test(src) ? null : app.metadataCache.getFirstLinkpathDest(decodeURIComponentSafe(src), file.path));
 	if (local) { buf = await app.vault.readBinary(local); type = mimeFor(local.path); }
@@ -249,11 +265,11 @@ async function inlineImage(app: App, file: TFile, src: string, byUrl: Map<string
 		else throw new Error("Not an image");
 	}
 	const url = `data:${type};base64,${bufToBase64(buf)}`;
-	return type === "image/svg+xml" ? url : shrink(url, buf.byteLength);
+	return type === "image/svg+xml" ? url : shrink(url, buf.byteLength, maxImage);
 }
 
 /** Camera photos can use up all the memory on an iPad, so cap them at a size that still prints sharply. */
-async function shrink(url: string, bytes: number, max = 2000): Promise<string> {
+async function shrink(url: string, bytes: number, max: number): Promise<string> {
 	const img = new Image();
 	img.src = url;
 	await withTimeout(img.decode(), 20000, "Image decoding");

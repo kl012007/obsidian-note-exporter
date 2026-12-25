@@ -132,7 +132,7 @@ export class PdfWriter {
 		return root.id;
 	}
 
-	finish(title: string, outline: OutlineItem[]): Blob {
+	finish(meta: { title: string; author: string }, outline: OutlineItem[]): Blob {
 		for (const { ids, links } of this.pageLinks) {
 			const parts = links.map((l) => {
 				const r = `[${n(l.x * K)} ${n((this.h - l.y - l.h) * K)} ${n((l.x + l.w) * K)} ${n((this.h - l.y) * K)}]`;
@@ -144,7 +144,7 @@ export class PdfWriter {
 		this.obj(this.pagesId, `<< /Type /Pages /Count ${this.pageIds.length} /Kids [${this.pageIds.map((i) => i + " 0 R").join(" ")}] >>`);
 		const ol = this.writeOutline(outline);
 		const cat = this.add(`<< /Type /Catalog /Pages ${this.pagesId} 0 R${ol ? ` /Outlines ${ol} 0 R /PageMode /UseOutlines` : ""} /ViewerPreferences << /DisplayDocTitle true >> >>`);
-		const info = this.add(`<< /Title ${utf16(title)} /Producer (Note Exporter for Obsidian) >>`);
+		const info = this.add(`<< /Title ${utf16(meta.title)}${meta.author ? ` /Author ${utf16(meta.author)}` : ""} /Producer (Note Exporter for Obsidian) >>`);
 		const xref = this.size;
 		this.raw(`xref\n0 ${this.offsets.length + 1}\n0000000000 65535 f \n` + this.offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join(""));
 		this.raw(`trailer\n<< /Size ${this.offsets.length + 1} /Root ${cat} 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);

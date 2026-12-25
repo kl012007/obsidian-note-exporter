@@ -3,6 +3,8 @@ import { findSvg } from "./svg";
 export interface LatexOptions {
 	/** Use \section instead of \section*, so headings are numbered and appear in a table of contents. */
 	numbered: boolean;
+	/** Leave this off to drop footnotes and the marks that point to them. */
+	footnotes: boolean;
 	/** Stores SVG code as a picture and returns its file name. */
 	svg(code: string): string;
 	/** Returns the file name to use in \includegraphics, or null if the image can't be used. */
@@ -44,8 +46,8 @@ export function toLatex(md: string, opt: LatexOptions): { body: string; preamble
 		s = s.replace(/!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, t, z) => image(t.trim(), z));
 		s = s.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+(?:%20[^)\s>]*)*)>?(?:\s+"[^"]*")?\s*\)/g, (_, a, t) => image(t, /\|?(\d+)(?:x\d+)?$/.exec(a)?.[1]));
 		s = s.replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, t, a) => a || t.replace(/^#/, "").replace(/#/g, " > "));
-		s = s.replace(/\[\^([^\]]+)\]/g, (_, id) => (notes.has(id) ? hold(`\\footnote{${inline(notes.get(id)!)}}`) : ""));
-		s = s.replace(/\^\[([^\]]+)\]/g, (_, t) => hold(`\\footnote{${inline(t)}}`));
+		s = s.replace(/\[\^([^\]]+)\]/g, (_, id) => (opt.footnotes && notes.has(id) ? hold(`\\footnote{${inline(notes.get(id)!)}}`) : ""));
+		s = s.replace(/\^\[([^\]]+)\]/g, (_, t) => (opt.footnotes ? hold(`\\footnote{${inline(t)}}`) : ""));
 		s = s.replace(/\[([^\]]+)\]\(\s*<?((?:[^()\s>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\s*\)/g, (_, t, u) => (/^(https?|mailto):/i.test(u) ? hold(`\\href{${escUrl(u)}}{${inline(t)}}`) : t));
 		s = s.replace(/<(https?:\/\/[^>\s]+)>/g, (_, u) => hold(`\\url{${escUrl(u)}}`));
 		s = s.replace(/https?:\/\/[^\s<>)\]\u0001]+[^\s<>)\].,;:!?\u0001]/g, (u) => hold(`\\url{${escUrl(u)}}`));
@@ -208,11 +210,14 @@ export function toLatex(md: string, opt: LatexOptions): { body: string; preamble
 	for (const f of findSvg(md)) { text += md.slice(at, f.start) + `\u0006${opt.svg(f.code)}\u0007`; at = f.end; }
 	text += md.slice(at);
 	const src: string[] = [];
-	let code = false;
+	let code = false, note = "";
 	for (const l of text.replace(/\r\n?/g, "\n").split("\n")) {
+		// The indented lines after a footnote belong to it.
+		if (note && /^(\t| {2,})\s*\S/.test(l)) { notes.set(note, `${notes.get(note)} ${l.trim()}`.trim()); continue; }
+		if (l.trim()) note = "";
 		if (/^\s*(```|~~~)/.test(l)) code = !code;
 		const f = !code && /^\[\^([^\]]+)\]:\s*(.*)$/.exec(l);
-		if (f) notes.set(f[1], f[2]); else src.push(l.replace(/\s\^[\w-]+$/, (m) => (code || /\$/.test(l) ? m : "")));
+		if (f) { note = f[1]; notes.set(note, f[2]); } else src.push(l.replace(/\s\^[\w-]+$/, (m) => (code || /\$/.test(l) ? m : "")));
 	}
 	const body = blocks(src);
 	const cjk = /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0600-\u06ff\u0590-\u05ff]|[\ud800-\udbff]/.test(md);
