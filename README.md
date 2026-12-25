@@ -24,6 +24,12 @@ Run **Create LaTeX template** to get a note in the `LaTeX templates` folder that
 
 Pandoc LaTeX templates work without Pandoc, on mobile too. Put the `.latex` or `.tex` file in the `LaTeX templates` folder, along with any files it includes with `$name()$`. Conditions, loops, partials and pipes are supported. Note properties become template variables, so `toc: true` or `documentclass: report` work as they do in Pandoc.
 
+## Manim
+
+Notes with [Manim Live](https://github.com/kl012007/obsidian-manim-live) scenes can be exported with a picture of each scene. Turn on **Run Manim scenes** in the settings. Every scene is then played once during the export and its last picture is used, or the last full one if the scene fades out. Interactive scenes are shown as they look before anyone touches them. LaTeX exports keep the Python code.
+
+This runs the code in the note, so it is off by default. Only use it with notes that you trust.
+
 ## SVG
 
 SVG code with blank lines shows up as code in Obsidian. The plugin fixes this when you paste SVG and when you export. For older notes, run **Fix SVG code in this note**.

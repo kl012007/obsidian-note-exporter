@@ -53,6 +53,8 @@ export interface ExportSettings {
 	useSnippets: boolean;
 	folder: string;
 	waitSeconds: number;
+	/** Whether to play Manim Live scenes, which runs the code in the note. */
+	runManim: boolean;
 	fixPaste: boolean;
 	author: string;
 	templateFolder: string;
@@ -66,7 +68,7 @@ export interface ExportJob extends ExportSettings { customTitle?: string; custom
 
 export const DEFAULTS: ExportSettings = {
 	format: "pdf", preferredFormat: "", remember: true, formatCommands: true, hiddenCommands: [], pageSize: "a4", landscape: false, marginMm: 18, fontSize: 14, theme: "light", quality: "2", customDpi: 240, customJpeg: 92,
-	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, includeFootnotes: true, useSnippets: true, folder: "Exports", waitSeconds: 60,
+	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, includeFootnotes: true, useSnippets: true, folder: "Exports", waitSeconds: 60, runManim: false,
 	fixPaste: true, author: "", templateFolder: "LaTeX templates", texTemplate: "", texNumbered: false,
 };
 
@@ -103,8 +105,10 @@ export class ExportSettingTab extends PluginSettingTab {
 			.addText((t) => t.setPlaceholder("Exports").setValue(s.folder).onChange((v) => { s.folder = v.trim(); save(); }));
 		new Setting(el).setName("Use my theme and CSS snippets").setDesc("Turn this off for a plain look if a theme exports badly. Styles from plugins are always kept.")
 			.addToggle((t) => t.setValue(s.useSnippets).onChange((v) => { s.useSnippets = v; save(); }));
-		new Setting(el).setName("Wait for diagrams").setDesc("Longest time, in seconds, to wait for TikZ, Mermaid and other plugins to finish drawing.")
+		new Setting(el).setName("Wait for diagrams").setDesc("Longest time, in seconds, to wait for TikZ, Mermaid and other plugins to finish drawing, and for each Manim scene.")
 			.addSlider((t) => t.setLimits(10, 300, 10).setValue(s.waitSeconds).setDynamicTooltip().onChange((v) => { s.waitSeconds = v; save(); }));
+		new Setting(el).setName("Run Manim scenes").setDesc("Play Manim Live scenes while exporting and show the last picture of each. This runs the code in the note, so only export notes that you trust.")
+			.addToggle((t) => t.setValue(s.runManim).onChange((v) => { s.runManim = v; save(); }));
 		new Setting(el).setName("Fix pasted SVG").setDesc("Remove blank lines when you paste SVG code, because Obsidian shows the rest as code otherwise.")
 			.addToggle((t) => t.setValue(s.fixPaste).onChange((v) => { s.fixPaste = v; save(); }));
 
