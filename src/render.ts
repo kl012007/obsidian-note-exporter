@@ -1,4 +1,5 @@
 import { App, Component, MarkdownRenderer, Platform, TFile, loadMathJax, requestUrl } from "obsidian";
+import { hasUnplayedManim, playManim } from "./manim";
 import { ExportSettings, qualityOf } from "./settings";
 import { Progress, bufToBase64, mimeFor, nextFrame, sleep, withTimeout, escapeHtml } from "./util";
 
@@ -130,6 +131,8 @@ export async function renderNote(app: App, file: TFile, md: string, s: ExportSet
 		await nextFrame();
 		const left = await settle(host, s.waitSeconds * 1000, progress);
 		if (left && left !== "TikZ diagrams") warnings.push(`Stopped waiting for ${left}. Some content may be missing.`);
+		if (s.runManim) warnings.push(...await playManim(host, s.waitSeconds * 1000, progress));
+		else if (hasUnplayedManim(host)) warnings.push("Manim scenes were not drawn. To export their last picture, turn on “Run Manim scenes” in the Note Exporter settings.");
 		if (document.fonts) await withTimeout(document.fonts.ready, 5000, "Fonts").catch(() => {});
 		progress.set("Collecting images…");
 		if (!s.includeFootnotes) host.querySelectorAll(".footnote-ref, .footnotes").forEach((e) => e.remove());
