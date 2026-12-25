@@ -1,0 +1,9 @@
+{
+	"id": "note-exporter",
+	"name": "Note Exporter",
+	"version": "1.0.0",
+	"minAppVersion": "1.4.0",
+	"description": "Export notes to PDF, HTML, PNG, Word and LaTeX on mobile and desktop, including math, TikZ, Mermaid, SVG and HTML.",
+	"author": "kl012007",
+	"isDesktopOnly": false
+}
