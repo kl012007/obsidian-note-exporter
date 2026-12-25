@@ -8,9 +8,21 @@ Open a note and tap the export icon, or choose **Export note…** in the note's 
 
 To start a new page, put `<div class="page-break"></div>` on its own line.
 
+## Options
+
+- **Title and author:** use the note's `title` and `author` properties, the file name, your own name, text for just this export, or nothing.
+- **Embedded notes:** include or leave out notes shown with `![[note]]`.
+- **Quality:** six levels from 96 to 576 dpi, or a custom resolution and image quality. Phones and tablets lower very high resolutions to what they can handle, and tell you when they do.
+- **Defaults:** in the settings, choose a preferred format and the options that exports start with. **Save as default** in the export window does the same.
+- **Commands:** in the settings, hide the commands for single formats, such as **Export as PDF**, or turn them all off to keep only **Export current note…**.
+
 ## LaTeX templates
 
 Run **Create LaTeX template** to get a note in the `LaTeX templates` folder that you can edit, or put your own `.tex` file there. Choose it when you export to LaTeX. `{{content}}` is where the note goes. `{{title}}`, `{{author}}`, `{{date}}` and any note property, such as `{{course}}`, also work. Class files and logos next to the template are included in the export.
+
+### Pandoc templates
+
+Pandoc LaTeX templates work without Pandoc, on mobile too. Put the `.latex` or `.tex` file in the `LaTeX templates` folder, along with any files it includes with `$name()$`. Conditions, loops, partials and pipes are supported. Note properties become template variables, so `toc: true` or `documentclass: report` work as they do in Pandoc.
 
 ## SVG
 

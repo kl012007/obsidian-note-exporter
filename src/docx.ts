@@ -200,7 +200,7 @@ class DocxBuilder {
 	}
 }
 
-export async function makeDocx(p: PageDoc, title: string, page: { w: number; h: number; margin: number }, fontPx: number, progress: Progress): Promise<{ blob: Blob; skipped: number }> {
+export async function makeDocx(p: PageDoc, meta: { title: string; author: string }, page: { w: number; h: number; margin: number }, fontPx: number, progress: Progress): Promise<{ blob: Blob; skipped: number }> {
 	const b = new DocxBuilder(p, progress, page.w - page.margin * 2);
 	const body = await b.blocks(p.root, {});
 	const tw = (px: number) => Math.round(px * 15), sz = Math.round(fontPx * 1.5);
@@ -214,7 +214,7 @@ export async function makeDocx(p: PageDoc, title: string, page: { w: number; h: 
 	return { skipped: b.skipped, blob: makeZip([
 		{ name: "[Content_Types].xml", data: `${H}<Types xmlns="${P}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>` },
 		{ name: "_rels/.rels", data: `${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="${P}/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>` },
-		{ name: "docProps/core.xml", data: `${H}<cp:coreProperties xmlns:cp="${P}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${x(title)}</dc:title></cp:coreProperties>` },
+		{ name: "docProps/core.xml", data: `${H}<cp:coreProperties xmlns:cp="${P}/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${x(meta.title)}</dc:title>${meta.author ? `<dc:creator>${x(meta.author)}</dc:creator>` : ""}</cp:coreProperties>` },
 		{ name: "word/document.xml", data: doc }, { name: "word/styles.xml", data: styles }, { name: "word/numbering.xml", data: numbering },
 		{ name: "word/_rels/document.xml.rels", data: `${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${R}/numbering" Target="numbering.xml"/>${b.rels.join("")}</Relationships>` },
 		...b.files,

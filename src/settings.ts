@@ -1,5 +1,6 @@
 import { App, PluginSettingTab, Setting, TFile, normalizePath } from "obsidian";
 import type NoteExporterPlugin from "./main";
+import { pageRows, qualityRows, templateRows, titleRows } from "./options";
 
 export type Format = "pdf" | "html" | "png" | "docx" | "tex";
 export const FORMATS: Record<Format, string> = {
@@ -10,16 +11,44 @@ export const PAGE_SIZES: Record<string, { label: string; mm: [number, number] }>
 	a5: { label: "A5", mm: [148, 210] }, a3: { label: "A3", mm: [297, 420] },
 };
 
+export const TITLES = { auto: "Title property or file name", file: "File name", none: "None" };
+export const AUTHORS = { auto: "Author property or my name", settings: "My name", none: "None" };
+
+export const QUALITIES = [
+	{ id: "1", label: "Draft", scale: 1, jpeg: 0.8 },
+	{ id: "1.5", label: "Small file", scale: 1.5, jpeg: 0.92 },
+	{ id: "2", label: "Standard", scale: 2, jpeg: 0.92 },
+	{ id: "3", label: "High", scale: 3, jpeg: 0.92 },
+	{ id: "4", label: "Very high", scale: 4, jpeg: 0.95 },
+	{ id: "6", label: "Maximum", scale: 6, jpeg: 0.95 },
+];
+export const DPI = { min: 72, max: 600 };
+
 export interface ExportSettings {
+	/** The format chosen last. */
 	format: Format;
+	/** The format the export window opens with, or "" for the one chosen last. */
+	preferredFormat: Format | "";
+	/** Whether choices made in the export window become the new defaults. */
+	remember: boolean;
+	/** Whether each format has a command of its own, and the ones that don't. */
+	formatCommands: boolean;
+	hiddenCommands: Format[];
 	pageSize: string;
 	landscape: boolean;
 	marginMm: number;
 	fontSize: number;
 	theme: "light" | "dark";
-	quality: "1.5" | "2" | "3";
+	/** The id of an entry in QUALITIES, or "custom". */
+	quality: string;
+	customDpi: number;
+	/** JPEG quality in percent. */
+	customJpeg: number;
 	pageNumbers: boolean;
-	showTitle: boolean;
+	titleMode: keyof typeof TITLES | "custom";
+	authorMode: keyof typeof AUTHORS | "custom";
+	/** Whether notes embedded with ![[note]] are exported too. */
+	includeEmbeds: boolean;
 	useSnippets: boolean;
 	folder: string;
 	waitSeconds: number;
@@ -30,17 +59,33 @@ export interface ExportSettings {
 	texTemplate: string;
 	texNumbered: boolean;
 }
+
+/** The settings for one export. Text typed for a single note is not saved. */
+export interface ExportJob extends ExportSettings { customTitle?: string; customAuthor?: string }
+
 export const DEFAULTS: ExportSettings = {
-	format: "pdf", pageSize: "a4", landscape: false, marginMm: 18, fontSize: 14, theme: "light", quality: "2",
-	pageNumbers: true, showTitle: true, useSnippets: true, folder: "Exports", waitSeconds: 60,
+	format: "pdf", preferredFormat: "", remember: true, formatCommands: true, hiddenCommands: [], pageSize: "a4", landscape: false, marginMm: 18, fontSize: 14, theme: "light", quality: "2", customDpi: 240, customJpeg: 92,
+	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, useSnippets: true, folder: "Exports", waitSeconds: 60,
 	fixPaste: true, author: "", templateFolder: "LaTeX templates", texTemplate: "", texNumbered: false,
 };
 
-/** Notes and .tex files in the template folder. */
+/** Fills in what is missing from saved settings, which can come from an older version. */
+export function loadSettings(data: (Partial<ExportSettings> & { showTitle?: boolean }) | null): ExportSettings {
+	const { showTitle, ...saved } = data || {};
+	return { ...DEFAULTS, ...(showTitle === false ? { titleMode: "none" as const } : {}), ...saved };
+}
+
+export function qualityOf(s: ExportSettings): { scale: number; jpeg: number } {
+	const clamp = (v: number, min: number, max: number, or: number) => Math.min(max, Math.max(min, Number.isFinite(v) ? v : or));
+	if (s.quality === "custom") return { scale: clamp(s.customDpi, DPI.min, DPI.max, DEFAULTS.customDpi) / 96, jpeg: clamp(s.customJpeg, 10, 100, DEFAULTS.customJpeg) / 100 };
+	return QUALITIES.find((q) => q.id === s.quality) || QUALITIES[2];
+}
+
+/** Notes and .tex or .latex files in the template folder. */
 export function listTemplates(app: App, s: ExportSettings): TFile[] {
 	const dir = normalizePath(s.templateFolder || "/");
 	if (!s.templateFolder || dir === "/") return [];
-	return app.vault.getFiles().filter((f) => f.path.startsWith(dir + "/") && /^(md|tex)$/i.test(f.extension)).sort((a, b) => a.path.localeCompare(b.path));
+	return app.vault.getFiles().filter((f) => f.path.startsWith(dir + "/") && /^(md|tex|latex)$/i.test(f.extension)).sort((a, b) => a.path.localeCompare(b.path));
 }
 
 export class ExportSettingTab extends PluginSettingTab {
@@ -49,28 +94,47 @@ export class ExportSettingTab extends PluginSettingTab {
 	display() {
 		const { containerEl: el } = this;
 		const s = this.plugin.settings;
-		const save = () => this.plugin.saveSettings();
+		const save = () => { void this.plugin.saveSettings(); };
+		const redraw = () => { const y = el.scrollTop; this.display(); el.scrollTop = y; };
+		const rows = { app: this.app, s, save, redraw, once: false };
 		el.empty();
 		new Setting(el).setName("Export folder").setDesc("Folder in your vault where exports are saved. Leave empty to save next to the note.")
 			.addText((t) => t.setPlaceholder("Exports").setValue(s.folder).onChange((v) => { s.folder = v.trim(); save(); }));
-		new Setting(el).setName("Show note title").setDesc("Put the file name at the top as a heading, unless the note already starts with it.")
-			.addToggle((t) => t.setValue(s.showTitle).onChange((v) => { s.showTitle = v; save(); }));
-		new Setting(el).setName("Page numbers").setDesc("PDF only.")
-			.addToggle((t) => t.setValue(s.pageNumbers).onChange((v) => { s.pageNumbers = v; save(); }));
-		new Setting(el).setName("Page margin").setDesc("In millimetres.")
-			.addSlider((t) => t.setLimits(5, 40, 1).setValue(s.marginMm).setDynamicTooltip().onChange((v) => { s.marginMm = v; save(); }));
-		new Setting(el).setName("Text size").setDesc("In pixels. 14 px prints at about 10.5 pt.")
-			.addSlider((t) => t.setLimits(9, 24, 1).setValue(s.fontSize).setDynamicTooltip().onChange((v) => { s.fontSize = v; save(); }));
 		new Setting(el).setName("Use my theme and CSS snippets").setDesc("Turn this off for a plain look if a theme exports badly. Styles from plugins are always kept.")
 			.addToggle((t) => t.setValue(s.useSnippets).onChange((v) => { s.useSnippets = v; save(); }));
 		new Setting(el).setName("Wait for diagrams").setDesc("Longest time, in seconds, to wait for TikZ, Mermaid and other plugins to finish drawing.")
 			.addSlider((t) => t.setLimits(10, 300, 10).setValue(s.waitSeconds).setDynamicTooltip().onChange((v) => { s.waitSeconds = v; save(); }));
 		new Setting(el).setName("Fix pasted SVG").setDesc("Remove blank lines when you paste SVG code, because Obsidian shows the rest as code otherwise.")
 			.addToggle((t) => t.setValue(s.fixPaste).onChange((v) => { s.fixPaste = v; save(); }));
-		new Setting(el).setName("LaTeX").setHeading();
-		new Setting(el).setName("Template folder").setDesc("Notes and .tex files in this folder can be chosen as a template when you export to LaTeX. Put class files and logos next to the template.")
-			.addText((t) => t.setPlaceholder("LaTeX templates").setValue(s.templateFolder).onChange((v) => { s.templateFolder = v.trim(); save(); }));
-		new Setting(el).setName("Author").setDesc("Used for {{author}} when a note has no author property.")
+
+		new Setting(el).setName("Commands").setHeading();
+		new Setting(el).setName("A command for each format").setDesc("Export straight to one format, without the export window. Turn this off to keep only “Export current note…”.")
+			.addToggle((t) => t.setValue(s.formatCommands).onChange((v) => { s.formatCommands = v; save(); redraw(); }));
+		if (s.formatCommands) for (const f of Object.keys(FORMATS) as Format[])
+			new Setting(el).setName(`Export as ${FORMATS[f]}`)
+				.addToggle((t) => t.setValue(!s.hiddenCommands.includes(f)).onChange((v) => { s.hiddenCommands = s.hiddenCommands.filter((x) => x !== f).concat(v ? [] : f); save(); }));
+
+		new Setting(el).setName("Default options").setDesc("The export window starts with these, and the commands for each format use them.").setHeading();
+		new Setting(el).setName("Preferred format").setDesc("Selected when the export window opens.")
+			.addDropdown((d) => d.addOption("", "Last used").addOptions(FORMATS).setValue(s.preferredFormat).onChange((v) => { s.preferredFormat = v as Format | ""; save(); }));
+		new Setting(el).setName("Remember choices").setDesc("Keep what you choose in the export window as the new default. When this is off, use “Save as default” there.")
+			.addToggle((t) => t.setValue(s.remember).onChange((v) => { s.remember = v; save(); }));
+		titleRows(el, rows);
+		new Setting(el).setName("My name").setDesc("The author when a note has no author property.")
 			.addText((t) => t.setValue(s.author).onChange((v) => { s.author = v.trim(); save(); }));
+		pageRows(el, rows);
+		new Setting(el).setName("Colours").addDropdown((d) => d.addOptions({ light: "Light", dark: "Dark" }).setValue(s.theme).onChange((v) => { s.theme = v as "light" | "dark"; save(); }));
+		qualityRows(el, rows);
+		new Setting(el).setName("Page numbers").setDesc("PDF only.")
+			.addToggle((t) => t.setValue(s.pageNumbers).onChange((v) => { s.pageNumbers = v; save(); }));
+		new Setting(el).setName("Page margin").setDesc("In millimetres.")
+			.addSlider((t) => t.setLimits(5, 40, 1).setValue(s.marginMm).setDynamicTooltip().onChange((v) => { s.marginMm = v; save(); }));
+		new Setting(el).setName("Text size").setDesc("In pixels. 14 px prints at about 10.5 pt.")
+			.addSlider((t) => t.setLimits(9, 24, 1).setValue(s.fontSize).setDynamicTooltip().onChange((v) => { s.fontSize = v; save(); }));
+
+		new Setting(el).setName("LaTeX").setHeading();
+		new Setting(el).setName("Template folder").setDesc("Notes, .tex files and Pandoc templates in this folder can be chosen when you export to LaTeX. Put class files and logos next to the template.")
+			.addText((t) => t.setPlaceholder("LaTeX templates").setValue(s.templateFolder).onChange((v) => { s.templateFolder = v.trim(); save(); }));
+		templateRows(el, rows);
 	}
 }

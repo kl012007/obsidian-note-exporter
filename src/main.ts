@@ -1,5 +1,5 @@
 import { Editor, Notice, Plugin, TAbstractFile, TFile } from "obsidian";
-import { DEFAULTS, ExportSettingTab, ExportSettings, FORMATS, Format } from "./settings";
+import { DEFAULTS, ExportJob, ExportSettingTab, ExportSettings, FORMATS, Format, loadSettings } from "./settings";
 import { fixPastedSvg, fixSvg, inFence } from "./svg";
 import { ExportModal, newTemplate, runExport } from "./ui";
 
@@ -7,7 +7,7 @@ export default class NoteExporterPlugin extends Plugin {
 	settings: ExportSettings = { ...DEFAULTS };
 
 	async onload() {
-		this.settings = Object.assign({}, DEFAULTS, await this.loadData());
+		this.settings = loadSettings(await this.loadData());
 		this.addSettingTab(new ExportSettingTab(this.app, this));
 		this.addRibbonIcon("file-output", "Export note", () => {
 			const f = this.app.workspace.getActiveFile();
@@ -16,7 +16,7 @@ export default class NoteExporterPlugin extends Plugin {
 		});
 		this.addCommand({ id: "export", name: "Export current note…", checkCallback: (c) => this.withNote(c, (f) => new ExportModal(this.app, this, f).open()) });
 		for (const fmt of Object.keys(FORMATS) as Format[])
-			this.addCommand({ id: "export-" + fmt, name: "Export as " + FORMATS[fmt], checkCallback: (c) => this.withNote(c, (f) => { void this.exportFile(f, { format: fmt }); }) });
+			this.addCommand({ id: "export-" + fmt, name: "Export as " + FORMATS[fmt], checkCallback: (c) => this.hasCommand(fmt) && this.withNote(c, (f) => { void this.exportFile(f, { format: fmt }); }) });
 		this.addCommand({ id: "new-latex-template", name: "Create LaTeX template", callback: () => { void newTemplate(this); } });
 		this.addCommand({
 			id: "fix-svg", name: "Fix SVG code in this note",
@@ -37,7 +37,9 @@ export default class NoteExporterPlugin extends Plugin {
 		}));
 	}
 
-	exportFile(f: TFile, over: Partial<ExportSettings> = {}) { return runExport(this, f, { ...this.settings, ...over }); }
+	exportFile(f: TFile, over: Partial<ExportJob> = {}) { return runExport(this, f, { ...this.settings, ...over }); }
+
+	private hasCommand(f: Format) { return this.settings.formatCommands && !this.settings.hiddenCommands.includes(f); }
 
 	private pasteSvg(evt: ClipboardEvent, ed: Editor) {
 		if (!this.settings.fixPaste || evt.defaultPrevented) return;
@@ -58,6 +60,15 @@ export default class NoteExporterPlugin extends Plugin {
 		if (!f || f.extension !== "md") return false;
 		if (!checking) run(f);
 		return true;
+	}
+
+	/** Keeps the choices made in the export window, except text that was typed for one note. */
+	setDefaults(job: ExportJob) {
+		const { customTitle: _t, customAuthor: _a, titleMode, authorMode, preferredFormat: _p, ...rest } = job;
+		Object.assign(this.settings, rest);
+		if (titleMode !== "custom") this.settings.titleMode = titleMode;
+		if (authorMode !== "custom") this.settings.authorMode = authorMode;
+		void this.saveSettings();
 	}
 
 	saveSettings() { return this.saveData(this.settings); }

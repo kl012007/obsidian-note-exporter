@@ -1,10 +1,11 @@
+import { Platform } from "obsidian";
 import { PageDoc } from "./page";
 import { nextFrame, sleep, stripControl, withTimeout } from "./util";
 
 const XHTML = "http://www.w3.org/1999/xhtml";
 
 /** iPadOS refuses canvases above about 16.7 million pixels. */
-export const MAX_PIXELS = 16_000_000;
+export const MAX_PIXELS = Platform.isMobile ? 16_000_000 : 40_000_000;
 
 /**
  * Draws HTML to a canvas through an SVG <foreignObject>.
