@@ -12,6 +12,10 @@ To start a new page, put `<div class="page-break"></div>` on its own line.
 
 Install with BRAT, or copy `main.js`, `manifest.json` and `styles.css` to `<vault>/.obsidian/plugins/note-exporter/`.
 
+## Important Notice
+
+Please keep in mind this is a personal endavour however any issue reported is always welcome
+
 ## Build
 
 ```
