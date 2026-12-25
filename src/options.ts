@@ -19,6 +19,7 @@ export function titleRows(el: HTMLElement, { s, save, redraw, once }: Rows) {
 	if (s.authorMode === "custom") new Setting(el).setName("Custom author").setDesc("For this note only.").addText((t) => t.setValue(s.customAuthor || "").onChange((v) => { s.customAuthor = v; }));
 	new Setting(el).setName("Include embedded notes").setDesc("Notes shown inside the note with ![[note]].")
 		.addToggle((t) => t.setValue(s.includeEmbeds).onChange((v) => { s.includeEmbeds = v; save(); }));
+	new Setting(el).setName("Include footnotes").addToggle((t) => t.setValue(s.includeFootnotes).onChange((v) => { s.includeFootnotes = v; save(); }));
 }
 
 export function pageRows(el: HTMLElement, { s, save }: Rows) {

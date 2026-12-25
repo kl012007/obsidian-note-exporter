@@ -157,6 +157,7 @@ async function latex(app: App, file: TFile, md: string, s: ExportJob, progress: 
 	const options: LatexOptions = {
 		// Pandoc always writes \section, and its templates turn the numbers off themselves.
 		numbered: s.texNumbered || (pandoc && /numbersections/.test([template, ...partials.values()].join("\n"))),
+		footnotes: s.includeFootnotes,
 		svg: (code) => add("svg:" + code, code, "png"),
 		image(target) {
 			let t = target.split(/[?#]/)[0];

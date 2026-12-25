@@ -11,7 +11,7 @@ To start a new page, put `<div class="page-break"></div>` on its own line.
 ## Options
 
 - **Title and author:** use the note's `title` and `author` properties, the file name, your own name, text for just this export, or nothing.
-- **Embedded notes:** include or leave out notes shown with `![[note]]`.
+- **Embedded notes and footnotes:** include or leave out notes shown with `![[note]]`, and footnotes.
 - **Quality:** six levels from 96 to 576 dpi, or a custom resolution and image quality. Phones and tablets lower very high resolutions to what they can handle, and tell you when they do.
 - **Defaults:** in the settings, choose a preferred format and the options that exports start with. **Save as default** in the export window does the same.
 - **Commands:** in the settings, hide the commands for single formats, such as **Export as PDF**, or turn them all off to keep only **Export current note…**.

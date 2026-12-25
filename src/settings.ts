@@ -49,6 +49,7 @@ export interface ExportSettings {
 	authorMode: keyof typeof AUTHORS | "custom";
 	/** Whether notes embedded with ![[note]] are exported too. */
 	includeEmbeds: boolean;
+	includeFootnotes: boolean;
 	useSnippets: boolean;
 	folder: string;
 	waitSeconds: number;
@@ -65,7 +66,7 @@ export interface ExportJob extends ExportSettings { customTitle?: string; custom
 
 export const DEFAULTS: ExportSettings = {
 	format: "pdf", preferredFormat: "", remember: true, formatCommands: true, hiddenCommands: [], pageSize: "a4", landscape: false, marginMm: 18, fontSize: 14, theme: "light", quality: "2", customDpi: 240, customJpeg: 92,
-	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, useSnippets: true, folder: "Exports", waitSeconds: 60,
+	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, includeFootnotes: true, useSnippets: true, folder: "Exports", waitSeconds: 60,
 	fixPaste: true, author: "", templateFolder: "LaTeX templates", texTemplate: "", texNumbered: false,
 };
 

@@ -132,6 +132,7 @@ export async function renderNote(app: App, file: TFile, md: string, s: ExportSet
 		if (left && left !== "TikZ diagrams") warnings.push(`Stopped waiting for ${left}. Some content may be missing.`);
 		if (document.fonts) await withTimeout(document.fonts.ready, 5000, "Fonts").catch(() => {});
 		progress.set("Collecting images…");
+		if (!s.includeFootnotes) host.querySelectorAll(".footnote-ref, .footnotes").forEach((e) => e.remove());
 		const drawn = s.format === "pdf" || s.format === "png";
 		const maxImage = drawn && !Platform.isMobile ? Math.max(2000, Math.round(widthPx * qualityOf(s).scale)) : 2000;
 		const root = await snapshot(app, file, host, warnings, progress, maxImage);
