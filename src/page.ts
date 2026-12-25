@@ -15,6 +15,7 @@ body { background: var(--background-primary) !important; color: var(--text-norma
 .note-exporter-doc .block-language-tikz svg { height: auto; }
 .note-exporter-doc pre, .note-exporter-doc pre code { white-space: pre-wrap !important; overflow-wrap: anywhere; overflow: visible !important; max-height: none !important; }
 .note-exporter-doc .markdown-embed-content, .note-exporter-doc .markdown-embed { max-height: none !important; overflow: visible !important; }
+.note-exporter-doc .markdown-preview-view { overflow: visible !important; height: auto !important; max-height: none !important; }
 .note-exporter-doc mjx-container { overflow: visible !important; }
 .note-exporter-missing { display: inline-block; border: 1px dashed currentColor; border-radius: 4px; padding: 2px 8px; opacity: .7; font-size: .9em; }
 .page-break { height: 0; border: 0; margin: 0; }
