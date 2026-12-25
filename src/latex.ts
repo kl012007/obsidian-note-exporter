@@ -1,8 +1,10 @@
+import { findSvg } from "./svg";
+
 export interface LatexOptions {
-	title?: string;
-	paper: string;
-	landscape: boolean;
-	marginMm: number;
+	/** Use \section instead of \section*, so headings are numbered and appear in a table of contents. */
+	numbered: boolean;
+	/** Stores SVG code as a picture and returns its file name. */
+	svg(code: string): string;
 	/** Returns the file name to use in \includegraphics, or null if the image can't be used. */
 	image(target: string): string | null;
 }
@@ -11,15 +13,18 @@ const SPECIAL: Record<string, string> = {
 	"\\": "\\textbackslash{}", "{": "\\{", "}": "\\}", $: "\\$", "&": "\\&", "#": "\\#", _: "\\_", "%": "\\%", "~": "\\textasciitilde{}", "^": "\\textasciicircum{}", "<": "\\textless{}", ">": "\\textgreater{}",
 	"→": "$\\rightarrow$", "←": "$\\leftarrow$", "⇒": "$\\Rightarrow$", "≤": "$\\leq$", "≥": "$\\geq$", "≠": "$\\neq$", "≈": "$\\approx$", "×": "$\\times$", "∞": "$\\infty$", "√": "$\\surd$", "✓": "$\\checkmark$",
 };
-const esc = (s: string) => s.replace(/[\\{}$&#_%~^<>→←⇒≤≥≠≈×∞√✓]/g, (c) => SPECIAL[c]);
+export const esc = (s: string) => s.replace(/[\\{}$&#_%~^<>→←⇒≤≥≠≈×∞√✓]/g, (c) => SPECIAL[c]);
 const escUrl = (s: string) => s.replace(/[%#&{}\\]/g, (c) => "\\" + c);
 
-/** Converts note source to a LaTeX document. TikZ blocks and math are passed through unchanged. */
-export function toLatex(md: string, opt: LatexOptions): { tex: string; warnings: string[] } {
+/** Converts note source to the body of a LaTeX document. TikZ blocks and math are passed through unchanged. */
+export function toLatex(md: string, opt: LatexOptions): { body: string; preamble: string[]; warnings: string[] } {
 	const preamble = new Set<string>();
 	const warnings = new Set<string>();
 	const notes = new Map<string, string>();
 	const PLAIN = ["amsmath", "amssymb", "tikz", "graphicx", "xcolor", "hyperref", "inputenc", "fontenc", "geometry"];
+
+	// With no size given, the real width is filled in once the picture has been loaded.
+	const picture = (f: string, px = 0) => `\\adjustbox{max width=\\linewidth}{\\includegraphics[${px ? `width=${Math.round(px * 0.75)}pt` : "scale=1"}]{${f}}}`;
 
 	const inline = (src: string): string => {
 		const keep: string[] = [];
@@ -28,8 +33,7 @@ export function toLatex(md: string, opt: LatexOptions): { tex: string; warnings:
 			if (!/\.(png|jpe?g|gif|webp|bmp|svg|avif|heic)([?#].*)?$/i.test(target)) { warnings.add(`Embedded note not included: ${target}`); return hold(`\\emph{${esc(target)}}`); }
 			const f = opt.image(target);
 			if (!f) { warnings.add(`Image not included: ${target}`); return hold(`\\emph{[Image: ${esc(target)}]}`); }
-			const w = size && /^\d+/.test(size) ? `width=\\ifdim ${Math.round(parseInt(size) * 0.75)}pt>\\linewidth \\linewidth\\else ${Math.round(parseInt(size) * 0.75)}pt\\fi` : "max width=\\linewidth";
-			return hold(`\\includegraphics[${w}]{${f}}`);
+			return hold(picture(f, size && /^\d+/.test(size) ? parseInt(size) : 0));
 		};
 		let s = src;
 		s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, __, c) => hold(`\\texttt{${esc(c.trim())}}`));
@@ -45,6 +49,7 @@ export function toLatex(md: string, opt: LatexOptions): { tex: string; warnings:
 		s = s.replace(/\[([^\]]+)\]\(\s*<?((?:[^()\s>]|\([^()\s]*\))+)>?(?:\s+"[^"]*")?\s*\)/g, (_, t, u) => (/^(https?|mailto):/i.test(u) ? hold(`\\href{${escUrl(u)}}{${inline(t)}}`) : t));
 		s = s.replace(/<(https?:\/\/[^>\s]+)>/g, (_, u) => hold(`\\url{${escUrl(u)}}`));
 		s = s.replace(/https?:\/\/[^\s<>)\]\u0001]+[^\s<>)\].,;:!?\u0001]/g, (u) => hold(`\\url{${escUrl(u)}}`));
+		s = s.replace(/\u0006([^\u0007]+)\u0007/g, (_, f) => hold(picture(f)));
 		s = s.replace(/<br\s*\/?>/gi, () => hold("\\newline "));
 		const tags: Record<string, string> = { b: "\\textbf{", strong: "\\textbf{", i: "\\emph{", em: "\\emph{", u: "\\underline{", s: "\\sout{", del: "\\sout{", mark: "\\hl{", sub: "\\textsubscript{", sup: "\\textsuperscript{", code: "\\texttt{", kbd: "\\texttt{" };
 		s = s.replace(/<(b|strong|i|em|u|s|del|mark|sub|sup|code|kbd)>([\s\S]*?)<\/\1>/gi, (_, t, c) => hold(tags[t.toLowerCase()] + inline(c) + "}"));
@@ -104,7 +109,8 @@ export function toLatex(md: string, opt: LatexOptions): { tex: string; warnings:
 				const fence = m[1], lang = m[2].toLowerCase(), code: string[] = [];
 				const close = new RegExp(`^\\s*${fence[0]}{${fence.length},}\\s*$`);
 				for (i++; i < lines.length && !close.test(lines[i]); i++) code.push(lines[i]);
-				if (lang === "tikz") out.push(tikz(code.join("\n")));
+				if (lang === "svg" && /<svg[\s>]/i.test(code.join("\n"))) out.push(`\\begin{center}\n${picture(opt.svg(code.join("\n").trim()))}\n\\end{center}`);
+				else if (lang === "tikz") out.push(tikz(code.join("\n")));
 				else if (lang === "math" || lang === "latex" && /^\s*\\begin\{(align|equation|gather)/.test(code[0] || "")) out.push(display(code.join("\n")));
 				else {
 					if (/^(mermaid|dataview|dataviewjs|chart|plantuml|functionplot|desmos-graph|excalidraw)/.test(lang)) warnings.add(`${lang} blocks are kept as code, because LaTeX can't draw them.`);
@@ -125,16 +131,15 @@ export function toLatex(md: string, opt: LatexOptions): { tex: string; warnings:
 			if ((m = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l))) {
 				flush();
 				const cmd = ["section", "subsection", "subsubsection", "paragraph", "subparagraph", "subparagraph"][m[1].length - 1];
-				out.push(`\\${cmd}*{\\texorpdfstring{${inline(m[2])}}{${esc(m[2].replace(/[$*`\\{}=]/g, ""))}}}` + (m[1].length > 3 ? "\\mbox{}\\par" : ""));
+				out.push(`\\${cmd}${opt.numbered && m[1].length < 4 ? "" : "*"}{\\texorpdfstring{${inline(m[2])}}{${esc(m[2].replace(/[$*`\\{}=]/g, ""))}}}` + (m[1].length > 3 ? "\\mbox{}\\par" : ""));
 				continue;
 			}
 			if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); out.push("\\par\\noindent\\hrulefill\\par"); continue; }
 			if (/page-break|break-(after|before):\s*(page|always)/.test(l) && /^\s*</.test(l)) { flush(); out.push("\\newpage"); continue; }
-			if (/^\s*<(svg|style|script|iframe|canvas)\b/i.test(l)) {
+			if (/^\s*<(style|script|iframe|canvas)\b/i.test(l)) {
 				flush();
 				const tag = /<(\w+)/.exec(l)![1].toLowerCase();
 				for (; i < lines.length && !new RegExp(`</${tag}>`, "i").test(lines[i]); i++);
-				if (tag === "svg") { warnings.add("Inline SVG can't be used in LaTeX, so it was left out."); out.push("\\emph{[SVG drawing]}"); }
 				continue;
 			}
 			if (/^\s{0,3}>/.test(l)) {
@@ -198,9 +203,13 @@ export function toLatex(md: string, opt: LatexOptions): { tex: string; warnings:
 		return out.join("\n\n");
 	};
 
+	// Swap SVG code for a marker, which becomes a picture.
+	let text = "", at = 0;
+	for (const f of findSvg(md)) { text += md.slice(at, f.start) + `\u0006${opt.svg(f.code)}\u0007`; at = f.end; }
+	text += md.slice(at);
 	const src: string[] = [];
 	let code = false;
-	for (const l of md.replace(/\r\n?/g, "\n").split("\n")) {
+	for (const l of text.replace(/\r\n?/g, "\n").split("\n")) {
 		if (/^\s*(```|~~~)/.test(l)) code = !code;
 		const f = !code && /^\[\^([^\]]+)\]:\s*(.*)$/.exec(l);
 		if (f) notes.set(f[1], f[2]); else src.push(l.replace(/\s\^[\w-]+$/, (m) => (code || /\$/.test(l) ? m : "")));
@@ -208,38 +217,5 @@ export function toLatex(md: string, opt: LatexOptions): { tex: string; warnings:
 	const body = blocks(src);
 	const cjk = /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0600-\u06ff\u0590-\u05ff]|[\ud800-\udbff]/.test(md);
 	if (cjk) warnings.add("This note has emoji or non-Latin script. Compile it with XeLaTeX or LuaLaTeX and a font that supports them.");
-	const tex = `\\documentclass[11pt]{article}
-\\usepackage{iftex}
-\\ifPDFTeX
-\\usepackage[utf8]{inputenc}
-\\usepackage[T1]{fontenc}
-\\usepackage{lmodern}
-\\else
-\\usepackage{fontspec}
-\\fi
-\\usepackage[${opt.paper}paper,margin=${opt.marginMm}mm${opt.landscape ? ",landscape" : ""}]{geometry}
-\\usepackage{amsmath,amssymb}
-\\usepackage{graphicx}
-\\usepackage[export]{adjustbox}
-\\usepackage{tabularx}
-\\usepackage{xcolor}
-\\usepackage{soul}
-\\usepackage[normalem]{ulem}
-\\usepackage{fvextra}
-\\usepackage{enumitem}
-\\usepackage{tikz}
-\\usepackage{tcolorbox}
-\\tcbuselibrary{breakable}
-\\newtcolorbox{notebox}[1]{breakable,colback=blue!4!white,colframe=blue!40!black,title={#1}}
-${Array.from(preamble).join("\n")}
-\\usepackage[hidelinks]{hyperref}
-\\setlength{\\parindent}{0pt}
-\\setlength{\\parskip}{6pt}
-${opt.title ? `\\title{${esc(opt.title)}}\n\\date{}\n` : ""}\\begin{document}
-${opt.title ? "\\maketitle\n" : ""}
-${body}
-
-\\end{document}
-`;
-	return { tex, warnings: Array.from(warnings) };
+	return { body, preamble: Array.from(preamble), warnings: Array.from(warnings) };
 }

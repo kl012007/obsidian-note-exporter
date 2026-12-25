@@ -7,7 +7,9 @@ import { PdfWriter } from "./pdf";
 import { MAX_PIXELS, canvasBytes, freeCanvas, rasterize } from "./raster";
 import { cleanSource, renderNote, titleNeeded } from "./render";
 import { ExportSettings, PAGE_SIZES } from "./settings";
-import { Progress, mimeFor } from "./util";
+import { fixSvg } from "./svg";
+import { DEFAULT_TEMPLATE, fillTemplate, templateFiles, templateSource } from "./template";
+import { Progress, bufToBase64, mimeFor, stripControl } from "./util";
 import { ZipEntry, makeZip } from "./zip";
 
 export interface Output { name: string; blob: Blob }
@@ -30,7 +32,7 @@ export async function exportNote(app: App, file: TFile, s: ExportSettings, progr
 
 	if (s.format === "tex") ({ outputs, warnings } = await latex(app, file, md, s, progress));
 	else {
-		const snap = await renderNote(app, file, md, s, geo.cw, progress);
+		const snap = await renderNote(app, file, fixSvg(md), s, geo.cw, progress);
 		warnings = snap.warnings;
 		progress.set("Laying out…");
 		const paged = s.format === "pdf" || s.format === "docx";
@@ -123,54 +125,103 @@ async function png(p: PageDoc, title: string, s: ExportSettings, progress: Progr
 
 async function latex(app: App, file: TFile, md: string, s: ExportSettings, progress: Progress): Promise<{ outputs: Output[]; warnings: string[] }> {
 	progress.set("Converting to LaTeX…");
-	const images = new Map<string, TFile>();
+	const found = s.texTemplate ? app.vault.getAbstractFileByPath(s.texTemplate) : null;
+	const chosen = found instanceof TFile ? found : null;
+	if (s.texTemplate && !chosen) throw new Error(`LaTeX template not found: ${s.texTemplate}`);
+	let template = chosen ? templateSource(await app.vault.read(chosen), chosen.extension === "md") : DEFAULT_TEMPLATE;
+	const properties = (app.metadataCache.getFileCache(file)?.frontmatter || {}) as Record<string, unknown>;
+	const title = typeof properties.title === "string" && properties.title.trim() ? properties.title.trim() : file.basename;
+	if (!chosen && !s.showTitle) template = template.replace(/^\\(title|author|date)\{.*\n/gm, "").replace("\\maketitle\n", "");
+	// The template prints the title, so a matching first heading would repeat it.
+	let source = md;
+	if (/\{\{\s*title\s*\}\}|\$title\$/i.test(template) && (!titleNeeded(md, title) || !titleNeeded(md, file.basename))) source = md.replace(/^\s*#\s+.*(?:\r?\n|$)/, "");
+
+	const images = new Map<string, TFile | string>();
 	const names = new Map<string, string>();
-	const conv = toLatex(await expandEmbeds(app, file, md), {
-		title: s.showTitle && titleNeeded(md, file.basename) ? file.basename : undefined,
-		paper: s.pageSize, landscape: s.landscape, marginMm: s.marginMm,
+	const add = (key: string, from: TFile | string, ext: string) => {
+		const old = names.get(key);
+		if (old) return old;
+		const n = `images/image${names.size + 1}.${ext}`;
+		names.set(key, n);
+		images.set(n, from);
+		return n;
+	};
+	const conv = toLatex(await expandEmbeds(app, file, source), {
+		numbered: s.texNumbered,
+		svg: (code) => add("svg:" + code, code, "png"),
 		image(target) {
 			let t = target.split(/[?#]/)[0];
 			try { t = decodeURIComponent(t); } catch { /* as is */ }
 			const f = app.metadataCache.getFirstLinkpathDest(t, file.path);
-			if (!f) return null;
-			const old = names.get(f.path);
-			if (old) return old;
-			const ext = /^(png|jpe?g)$/i.test(f.extension) ? f.extension.toLowerCase() : "png";
-			const n = `images/image${names.size + 1}.${ext}`;
-			names.set(f.path, n);
-			images.set(n, f);
-			return n;
+			return f ? add(f.path, f, /^(png|jpe?g)$/i.test(f.extension) ? f.extension.toLowerCase() : "png") : null;
 		},
 	});
-	const warnings = conv.warnings;
-	let tex = conv.tex;
-	if (!images.size) return { outputs: [{ name: file.basename + ".tex", blob: new Blob([tex], { type: "text/x-tex" }) }], warnings };
+	const filled = fillTemplate(template, {
+		content: conv.body, extra: conv.preamble, paper: s.pageSize, margin: `${s.marginMm}mm${s.landscape ? ",landscape" : ""}`,
+		title, author: s.author, properties,
+	});
+	const warnings = [...conv.warnings, ...filled.warnings];
+	let tex = filled.tex;
 	const entries: ZipEntry[] = [];
-	for (const [n, f] of images) {
+	for (const [n, from] of images) {
 		progress.check();
-		let data = new Uint8Array(await app.vault.readBinary(f));
-		const url = URL.createObjectURL(new Blob([data], { type: mimeFor(f.path) }));
+		const name = typeof from === "string" ? "SVG drawing" : from.name;
 		try {
+			const keep = typeof from !== "string" && /^(png|jpe?g)$/i.test(from.extension);
+			const isSvg = typeof from === "string" || from.extension.toLowerCase() === "svg";
+			let data = typeof from === "string" ? new Uint8Array() : new Uint8Array(await app.vault.readBinary(from));
 			const im = new Image();
-			im.src = url;
+			im.src = isSvg ? svgUrl(typeof from === "string" ? from : new TextDecoder().decode(data)) : `data:${mimeFor(name)};base64,${bufToBase64(data)}`;
 			await im.decode();
-			const w = im.naturalWidth || 600, h = im.naturalHeight || 400;
-			// Same size as on screen, but never wider than the page.
-			const pt = Math.round(w * 0.75);
-			tex = tex.split(`[max width=\\linewidth]{${n}}`).join(`[width=${pt}pt,max width=\\linewidth]{${n}}`);
-			if (!/^(png|jpe?g)$/i.test(f.extension)) {
-				const k = Math.min(f.extension === "svg" ? 3 : 1, Math.sqrt(MAX_PIXELS / (w * h)));
+			const w = im.naturalWidth || 300, h = im.naturalHeight || 150;
+			// Same size as on screen. The template never lets a picture get wider than the page.
+			tex = tex.split(`[scale=1]{${n}}`).join(`[width=${Math.round(w * 0.75)}pt]{${n}}`);
+			if (!keep) {
+				const k = Math.min(isSvg ? 3 : 1, Math.sqrt(MAX_PIXELS / (w * h)));
 				const c = document.createElement("canvas");
-				c.width = w * k; c.height = h * k;
+				c.width = Math.max(1, Math.round(w * k));
+				c.height = Math.max(1, Math.round(h * k));
 				c.getContext("2d")!.drawImage(im, 0, 0, c.width, c.height);
 				data = await canvasBytes(c, "image/png") as typeof data;
 				freeCanvas(c);
 			}
-		} catch { warnings.push(`Image could not be converted: ${f.name}`); } finally { URL.revokeObjectURL(url); }
-		entries.push({ name: n, data });
+			entries.push({ name: n, data });
+		} catch {
+			warnings.push(`Image could not be converted: ${name}`);
+			tex = tex.split(`\\adjustbox{max width=\\linewidth}{\\includegraphics[scale=1]{${n}}}`).join("\\emph{[Image]}");
+		}
 	}
+	// Class files, logos and similar that sit next to the template.
+	if (chosen) {
+		const dir = chosen.parent && chosen.parent.path !== "/" ? chosen.parent.path + "/" : "";
+		for (const name of templateFiles(template)) {
+			const path = normalizePath(dir + name);
+			if (path === chosen.path || entries.some((e) => e.name === name)) continue;
+			const st = await app.vault.adapter.stat(path);
+			if (st && st.type === "file") entries.push({ name, data: new Uint8Array(await app.vault.adapter.readBinary(path)) });
+		}
+	}
+	if (!entries.length) return { outputs: [{ name: file.basename + ".tex", blob: new Blob([tex], { type: "text/x-tex" }) }], warnings };
 	entries.unshift({ name: "main.tex", data: tex });
 	return { outputs: [{ name: file.basename + " (LaTeX).zip", blob: makeZip(entries) }], warnings };
+}
+
+/** Makes SVG code loadable as a picture: valid XML, with a namespace and a size. */
+function svgUrl(code: string): string {
+	let el: Element | null = new DOMParser().parseFromString(code, "image/svg+xml").documentElement;
+	// SVG in a note often has no xmlns, which only the HTML parser forgives.
+	if (el.namespaceURI !== "http://www.w3.org/2000/svg" || el.nodeName.toLowerCase() !== "svg" || el.querySelector("parsererror")) el = new DOMParser().parseFromString(code, "text/html").querySelector("svg");
+	if (!el) throw new Error("Not an SVG");
+	const px = (v: string | null) => (v && /^\s*[\d.]+(px)?\s*$/.test(v) ? parseFloat(v) : 0);
+	const box = (el.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+	const bw = box.length === 4 && box[2] > 0 ? box[2] : 0, bh = box.length === 4 && box[3] > 0 ? box[3] : 0;
+	let w = px(el.getAttribute("width")), h = px(el.getAttribute("height"));
+	if (!w && !h) { w = bw || 300; h = bh || 150; }
+	else if (!w) w = bw && bh ? (h * bw) / bh : 300;
+	else if (!h) h = bw && bh ? (w * bh) / bw : 150;
+	el.setAttribute("width", String(w));
+	el.setAttribute("height", String(h));
+	return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(stripControl(new XMLSerializer().serializeToString(el)));
 }
 
 /** Replaces ![[note]] lines with the text of that note, as Obsidian shows it. */

@@ -1,7 +1,8 @@
-import { App, Modal, Notice, Setting, TFile } from "obsidian";
+import { App, Modal, Notice, Setting, TFile, normalizePath } from "obsidian";
 import type NoteExporterPlugin from "./main";
 import { ExportResult, exportNote } from "./export";
-import { ExportSettings, FORMATS, Format, PAGE_SIZES } from "./settings";
+import { ExportSettings, FORMATS, Format, PAGE_SIZES, listTemplates } from "./settings";
+import { STARTER_NOTE } from "./template";
 import { Cancelled, Progress } from "./util";
 
 export class ExportModal extends Modal {
@@ -25,10 +26,40 @@ export class ExportModal extends Modal {
 			new Setting(el).setName("Quality").setDesc("Higher is sharper, but slower and larger.").addDropdown((d) => d.addOptions({ "1.5": "Small file", "2": "Standard", "3": "Best" }).setValue(s.quality).onChange((v) => { s.quality = v as ExportSettings["quality"]; save(); }));
 		if (s.format === "html") el.createEl("p", { cls: "setting-item-description", text: "One file that works offline. Open it in Safari and choose Print to get a PDF with vector text." });
 		if (s.format === "docx") el.createEl("p", { cls: "setting-item-description", text: "Text and tables can be edited. Equations and diagrams are added as pictures." });
-		if (s.format === "tex") el.createEl("p", { cls: "setting-item-description", text: "Math and TikZ stay as source code. If the note has images, you get a ZIP that contains them." });
+		if (s.format === "tex") {
+			const names: Record<string, string> = { "": "Built-in" };
+			for (const f of listTemplates(this.app, s)) names[f.path] = f.path.slice(normalizePath(s.templateFolder).length + 1).replace(/\.md$/, "");
+			if (!(s.texTemplate in names)) { s.texTemplate = ""; save(); }
+			new Setting(el).setName("Template").setDesc(`From the folder “${s.templateFolder}”.`)
+				.addDropdown((d) => d.addOptions(names).setValue(s.texTemplate).onChange((v) => { s.texTemplate = v; save(); }))
+				.addExtraButton((b) => b.setIcon("file-plus").setTooltip("New template").onClick(() => { this.close(); void newTemplate(this.plugin); }));
+			new Setting(el).setName("Number headings").setDesc("Turn this on if the template has a table of contents.").addToggle((t) => t.setValue(s.texNumbered).onChange((v) => { s.texNumbered = v; save(); }));
+		}
+		if (s.format === "tex") el.createEl("p", { cls: "setting-item-description", text: "Math and TikZ stay as source code. You get a ZIP if there are images or template files to include." });
 		new Setting(el).addButton((b) => b.setButtonText("Export").setCta().onClick(() => { this.close(); void runExport(this.plugin, this.file, { ...s }); }));
 	}
 	onClose() { this.contentEl.empty(); }
+}
+
+/** Creates an editable copy of the built-in template, selects it and opens it. */
+export async function newTemplate(plugin: NoteExporterPlugin): Promise<TFile | null> {
+	const { app, settings: s } = plugin;
+	try {
+		if (!s.templateFolder) s.templateFolder = "LaTeX templates";
+		const dir = normalizePath(s.templateFolder);
+		if (!(await app.vault.adapter.exists(dir))) await app.vault.createFolder(dir);
+		let path = "";
+		for (let i = 1; ; i++) {
+			path = `${dir}/My template${i > 1 ? " " + i : ""}.md`;
+			if (!(await app.vault.adapter.exists(path))) break;
+		}
+		const f = await app.vault.create(path, STARTER_NOTE);
+		s.texTemplate = f.path;
+		await plugin.saveSettings();
+		await app.workspace.getLeaf("tab").openFile(f);
+		new Notice("Template created. It is now selected for LaTeX exports.");
+		return f;
+	} catch (e) { new Notice("Could not create the template: " + (e as Error).message); return null; }
 }
 
 let busy = false;
