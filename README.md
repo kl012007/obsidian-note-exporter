@@ -18,7 +18,31 @@ To start a new page, put `<div class="page-break"></div>` on its own line.
 
 ## LaTeX templates
 
-Run **Create LaTeX template** to get a note in the `LaTeX templates` folder that you can edit, or put your own `.tex` file there. Choose it when you export to LaTeX. `{{content}}` is where the note goes. `{{title}}`, `{{author}}`, `{{date}}` and any note property, such as `{{course}}`, also work. Class files and logos next to the template are included in the export.
+Choose a template in the export window, or type to search for one. There are three kinds:
+
+- **Templates from journals and conferences.** Use them as downloaded: press the folder button next to **Template** and pick the `.zip` or `.tex` file. Your title, authors, abstract, keywords and text replace the ones in the sample paper. Tested with templates from IEEE, ACM, Elsevier, Springer, AIP, AAS, ASME, ACL, CVPR and ICLR.
+- **Your own.** Run **Create LaTeX template** to get a note that you can edit. `{{content}}` is where the note goes. `{{title}}`, `{{author}}`, `{{date}}` and any note property, such as `{{course}}`, also work.
+- **Pandoc templates.** See below.
+
+If you copy files by hand, put them in the `LaTeX templates` folder, choose the `.tex` file, and keep class files (`.cls`, `.sty`) and logos next to it.
+
+Sample papers use these note properties, all optional: `title`, `author`, `department`, `organization`, `city`, `country`, `email`, `abstract`, `keywords` and `references`. A heading called "Abstract" works too. For several authors with their own details:
+
+```yaml
+author:
+  - name: First Person
+    organization: First University
+    city: Ankara
+    country: Türkiye
+  - name: Second Person
+    organization: Second University
+```
+
+### PDF with a LaTeX template
+
+Set **Make the PDF with** to **LaTeX template** in the export window. On a computer this uses your LaTeX program, such as TeX Live, MiKTeX or MacTeX.
+
+Phones and tablets have no LaTeX program. Turn on **Online LaTeX service** to make the PDF on [latex.ytotech.com](https://latex.ytotech.com), a free service that this plugin has no connection to. It is off by default, because it sends the text and pictures of the note to that server. You can also enter the address of your own [LaTeX-on-HTTP](https://github.com/YtoTech/latex-on-http) server.
 
 ### Pandoc templates
 

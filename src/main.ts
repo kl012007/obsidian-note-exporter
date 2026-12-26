@@ -1,4 +1,5 @@
 import { Editor, Notice, Plugin, TAbstractFile, TFile } from "obsidian";
+import { importTemplate } from "./importer";
 import { DEFAULTS, ExportJob, ExportSettingTab, ExportSettings, FORMATS, Format, loadSettings } from "./settings";
 import { fixPastedSvg, fixSvg, inFence } from "./svg";
 import { ExportModal, newTemplate, runExport } from "./ui";
@@ -17,6 +18,10 @@ export default class NoteExporterPlugin extends Plugin {
 		this.addCommand({ id: "export", name: "Export current note…", checkCallback: (c) => this.withNote(c, (f) => new ExportModal(this.app, this, f).open()) });
 		for (const fmt of Object.keys(FORMATS) as Format[])
 			this.addCommand({ id: "export-" + fmt, name: "Export as " + FORMATS[fmt], checkCallback: (c) => this.hasCommand(fmt) && this.withNote(c, (f) => { void this.exportFile(f, { format: fmt }); }) });
+		this.addCommand({ id: "add-latex-template", name: "Add downloaded LaTeX template", callback: async () => {
+			const path = await importTemplate(this.app, this.settings);
+			if (path) { this.settings.texTemplate = path; await this.saveSettings(); }
+		} });
 		this.addCommand({ id: "new-latex-template", name: "Create LaTeX template", callback: () => { void newTemplate(this); } });
 		this.addCommand({
 			id: "fix-svg", name: "Fix SVG code in this note",

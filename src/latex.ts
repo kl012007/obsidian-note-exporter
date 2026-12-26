@@ -3,6 +3,8 @@ import { findSvg } from "./svg";
 export interface LatexOptions {
 	/** Use \section instead of \section*, so headings are numbered and appear in a table of contents. */
 	numbered: boolean;
+	/** Turn # into \chapter instead of \section, for books and theses. */
+	chapters?: boolean;
 	/** Leave this off to drop footnotes and the marks that point to them. */
 	footnotes: boolean;
 	/** Stores SVG code as a picture and returns its file name. */
@@ -132,7 +134,7 @@ export function toLatex(md: string, opt: LatexOptions): { body: string; preamble
 			if (/^\s*%%\s*$/.test(l)) { flush(); for (i++; i < lines.length && !/%%\s*$/.test(lines[i]); i++); continue; }
 			if ((m = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l))) {
 				flush();
-				const cmd = ["section", "subsection", "subsubsection", "paragraph", "subparagraph", "subparagraph"][m[1].length - 1];
+				const cmd = [...(opt.chapters ? ["chapter"] : []), "section", "subsection", "subsubsection", "paragraph", "subparagraph", "subparagraph"][m[1].length - 1];
 				out.push(`\\${cmd}${opt.numbered && m[1].length < 4 ? "" : "*"}{\\texorpdfstring{${inline(m[2])}}{${esc(m[2].replace(/[$*`\\{}=]/g, ""))}}}` + (m[1].length > 3 ? "\\mbox{}\\par" : ""));
 				continue;
 			}

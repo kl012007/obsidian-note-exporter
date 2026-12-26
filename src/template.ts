@@ -1,5 +1,6 @@
 import { esc } from "./latex";
 import { plain } from "./note";
+import { fillSample, isSample } from "./sample";
 import { Context, Value, isPandocTemplate, renderPandoc } from "./pandoc";
 
 /** Built-in template. {{packages}} is replaced by whatever the note needs. */
@@ -73,10 +74,12 @@ export function packagesFor(body: string, extra: string[], template: string): st
 	const out = ["\\makeatletter"];
 	const load = (name: string, opts = "") => out.push(`\\@ifpackageloaded{${name}}{}{\\usepackage${opts ? `[${opts}]` : ""}{${name}}}`);
 	const all = body + "\n" + extra.join("\n");
+	// AASTeX has a box with the name of an adjustbox command.
+	if (/\{aastex/.test(template)) out.push("\\let\\splitbox\\relax");
 	for (const [re, name, opts] of NEEDS) {
 		if (!re.test(all)) continue;
 		// These replace amssymb and clash with it.
-		if (name === "amssymb" && /newtxmath|newpxmath|unicode-math|mathdesign|stix/.test(template)) continue;
+		if (name === "amssymb" && /newtxmath|newpxmath|unicode-math|mathdesign|stix|\{(acmart|asmeconf|asmejour)\}/.test(template)) continue;
 		load(name, opts);
 	}
 	const rest: string[] = [];
@@ -104,6 +107,8 @@ export interface TemplateValues {
 	numbered: boolean;
 	/** Text of the files that a Pandoc template includes. */
 	partials: Map<string, string>;
+	/** The abstract as LaTeX, for sample papers. */
+	abstract: string;
 	/** Converts Markdown in a property to LaTeX. */
 	convert(md: string): string;
 }
@@ -145,7 +150,11 @@ function pandocContext(v: TemplateValues): Context {
 
 /** Fills in a template. `shell` is the result without the note, for finding the files that the template needs. */
 export function fillTemplate(template: string, v: TemplateValues): { tex: string; shell: string; warnings: string[] } {
-	if (!isPandocTemplate(template)) return fillPlaceholders(template, v);
+	if (!isPandocTemplate(template)) {
+		if (!isSample(template)) return fillPlaceholders(template, v);
+		const date = esc(plain(v.properties.date)) || "\\today";
+		return fillSample(template.replace(/\r\n?/g, "\n"), { content: v.content, title: esc(v.title), authors: v.authors, abstract: v.abstract, date, properties: v.properties, esc }, (shell) => packagesFor(v.content + v.abstract, v.extra, shell));
+	}
 	const BODY = "\u0001body\u0002";
 	let t = renderPandoc(template.replace(/\r\n?/g, "\n"), { ...pandocContext(v), body: BODY }, v.partials);
 	const shell = t.split(BODY).join("");

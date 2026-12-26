@@ -1,5 +1,8 @@
-import { App, Setting, normalizePath } from "obsidian";
+import { App, Setting } from "obsidian";
+import { findLatex } from "./compile";
+import { importTemplate } from "./importer";
 import { AUTHORS, DPI, ExportJob, PAGE_SIZES, QUALITIES, TITLES, listTemplates } from "./settings";
+import { TemplateSuggest, templateName } from "./suggest";
 
 /** Options that both the export window and the settings tab show. */
 export interface Rows {
@@ -44,12 +47,28 @@ export function qualityRows(el: HTMLElement, { s, save, redraw }: Rows) {
 		.addSlider((t) => t.setLimits(40, 100, 1).setValue(s.customJpeg).setDynamicTooltip().onChange((v) => { s.customJpeg = v; save(); }));
 }
 
-export function templateRows(el: HTMLElement, { app, s, save }: Rows): Setting {
-	const names: Record<string, string> = { "": "Built-in" };
-	for (const f of listTemplates(app, s)) names[f.path] = f.path.slice(normalizePath(s.templateFolder).length + 1).replace(/\.md$/, "");
-	if (!(s.texTemplate in names)) { s.texTemplate = ""; save(); }
-	const row = new Setting(el).setName("Template").setDesc(`From the folder “${s.templateFolder}”.`)
-		.addDropdown((d) => d.addOptions(names).setValue(s.texTemplate).onChange((v) => { s.texTemplate = v; save(); }));
-	new Setting(el).setName("Number headings").setDesc("Turn this on if the template has a table of contents.").addToggle((t) => t.setValue(s.texNumbered).onChange((v) => { s.texNumbered = v; save(); }));
+export function templateRows(el: HTMLElement, { app, s, save, redraw }: Rows): Setting {
+	if (s.texTemplate && !listTemplates(app, s).some((f) => f.path === s.texTemplate)) { s.texTemplate = ""; save(); }
+	const row = new Setting(el).setName("Template").setDesc(`Type to search the folder “${s.templateFolder}”.`)
+		.addSearch((t) => {
+			const shown = () => templateName(s, s.texTemplate);
+			t.setPlaceholder("Search templates").setValue(shown());
+			new TemplateSuggest(app, t.inputEl, s, (path) => { s.texTemplate = path; save(); t.inputEl.blur(); });
+			t.inputEl.addEventListener("focus", () => t.inputEl.select());
+			// Only a suggestion can be chosen, so anything else goes back to the current template.
+			t.inputEl.addEventListener("blur", () => { t.setValue(shown()); });
+		})
+		.addExtraButton((b) => b.setIcon("folder-input").setTooltip("Add a downloaded template (.zip or .tex)").onClick(async () => {
+			const path = await importTemplate(app, s);
+			if (path) { s.texTemplate = path; save(); redraw(); }
+		}));
+	new Setting(el).setName("Number headings").setDesc("Turn this on if the template has a table of contents. Sample papers from journals set this themselves.").addToggle((t) => t.setValue(s.texNumbered).onChange((v) => { s.texNumbered = v; save(); }));
 	return row;
+}
+
+/** Lets LaTeX be sent to a server. Says what that means, because it leaves the device. */
+export function onlineRow(el: HTMLElement, { s, save, redraw }: Rows) {
+	const host = s.onlineLatexUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, ""), here = findLatex().length > 0;
+	new Setting(el).setName("Online LaTeX service").setDesc(`${here ? "Used for a PDF only if LaTeX on this computer can't make it." : "This device has no LaTeX program, so a PDF with a LaTeX template needs this."} The text and pictures of the note are sent to ${host}, so leave it off for private notes.`)
+		.addToggle((t) => t.setValue(s.onlineLatex).onChange((v) => { s.onlineLatex = v; save(); redraw(); }));
 }
