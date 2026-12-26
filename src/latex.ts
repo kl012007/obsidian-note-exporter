@@ -1,3 +1,4 @@
+import { ANSWER, ROWS } from "./napkin";
 import { findSvg } from "./svg";
 
 export interface LatexOptions {
@@ -9,6 +10,8 @@ export interface LatexOptions {
 	footnotes: boolean;
 	/** Stores SVG code as a picture and returns its file name. */
 	svg(code: string): string;
+	/** Adds the answers to the lines of a code block with calculations, or returns null for other blocks. */
+	answers(lang: string, lines: string[]): string[] | null;
 	/** Returns the file name to use in \includegraphics, or null if the image can't be used. */
 	image(target: string): string | null;
 }
@@ -30,6 +33,17 @@ export function toLatex(md: string, opt: LatexOptions): { body: string; preamble
 	// With no size given, the real width is filled in once the picture has been loaded.
 	const picture = (f: string, px = 0) => `\\adjustbox{max width=\\linewidth}{\\includegraphics[${px ? `width=${Math.round(px * 0.75)}pt` : "scale=1"}]{${f}}}`;
 
+	// Pushes an answer to the right-hand side, on a line of its own if it doesn't fit.
+	const answer = (a: string) => {
+		const t = esc(a.slice(1).replace(/[\u202f\u00a0]/g, " "));
+		return `\\hfill\\penalty0\\hspace*{\\fill}\\mbox{${a[0] === "t" ? `\\textbf{${t}}` : a[0] === "e" ? `\\emph{${t}}` : t}}`;
+	};
+	/** Lines of a calculation, as typed and with their answers. */
+	const rows = (lines: string[]): string => lines.join("\n").trim().split(/\n\s*\n/).map((group) => "\\noindent\n" + group.split("\n").map((l) => {
+		const m = ANSWER.exec(l), text = esc((m ? l.slice(0, m.index) : l).replace(/^\s*#{1,6}\s+/, "").trim());
+		return (/^\s*#{1,6}\s/.test(l) ? `\\textbf{${text}}` : text) + (m ? answer(m[1]) : "");
+	}).join("\\newline\n")).join("\n\n");
+
 	const inline = (src: string): string => {
 		const keep: string[] = [];
 		const hold = (t: string) => { keep.push(t); return `\u0001${keep.length - 1}\u0002`; };
@@ -40,6 +54,7 @@ export function toLatex(md: string, opt: LatexOptions): { body: string; preamble
 			return hold(picture(f, size && /^\d+/.test(size) ? parseInt(size) : 0));
 		};
 		let s = src;
+		s = s.replace(new RegExp(ANSWER, "g"), (_, a) => hold(answer(a)));
 		s = s.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, __, c) => hold(`\\texttt{${esc(c.trim())}}`));
 		s = s.replace(/\\([\\`*_{}\[\]()#+\-.!$|~=<>&%^])/g, (_, c) => hold(esc(c)));
 		s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => hold(display(m)));
@@ -113,7 +128,10 @@ export function toLatex(md: string, opt: LatexOptions): { body: string; preamble
 				const fence = m[1], lang = m[2].toLowerCase(), code: string[] = [];
 				const close = new RegExp(`^\\s*${fence[0]}{${fence.length},}\\s*$`);
 				for (i++; i < lines.length && !close.test(lines[i]); i++) code.push(lines[i]);
-				if (lang === "svg" && /<svg[\s>]/i.test(code.join("\n"))) out.push(`\\begin{center}\n${picture(opt.svg(code.join("\n").trim()))}\n\\end{center}`);
+				const sums = opt.answers(lang, code);
+				if (lang === ROWS) out.push(rows(code));
+				else if (sums) out.push(`\\par\\medskip\\noindent\\hrulefill\\par\n${rows(sums)}\n\n\\noindent\\hrulefill\\par\\medskip`);
+				else if (lang === "svg" && /<svg[\s>]/i.test(code.join("\n"))) out.push(`\\begin{center}\n${picture(opt.svg(code.join("\n").trim()))}\n\\end{center}`);
 				else if (lang === "tikz") out.push(tikz(code.join("\n")));
 				else if (lang === "math" || lang === "latex" && /^\s*\\begin\{(align|equation|gather)/.test(code[0] || "")) out.push(display(code.join("\n")));
 				else {
@@ -178,6 +196,7 @@ export function toLatex(md: string, opt: LatexOptions): { body: string; preamble
 				let start = 1;
 				for (; i < lines.length; i++) {
 					const t = lines[i], im = item.exec(t);
+					if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(t)) break;
 					if (im && width(im[1]) <= base) {
 						if (/^\d/.test(im[2]) !== ord) break;
 						if (!items.length && ord) start = parseInt(im[2]);

@@ -154,7 +154,7 @@ export async function renderNote(app: App, file: TFile, md: string, s: ExportSet
 
 const REMOVE = [
 	"script", "noscript", "link[rel=stylesheet]", ".copy-code-button", ".edit-block-button", ".code-block-flair", ".heading-collapse-indicator",
-	".collapse-indicator", ".list-collapse-indicator", ".markdown-embed-link", ".callout-fold", ".mod-frontmatter", ".metadata-container",
+	".collapse-indicator", ".list-collapse-indicator", ".markdown-embed-link", ".callout-fold", ".mod-frontmatter:not(.markdown-preview-view)", "pre.frontmatter", ".metadata-container",
 	"mjx-assistive-mml", ".note-exporter-skip",
 ].join(",");
 
@@ -180,6 +180,9 @@ async function snapshot(app: App, file: TFile, host: HTMLElement, warnings: stri
 		if (inputs[i].type === "checkbox" || inputs[i].type === "radio") c.toggleAttribute("checked", inputs[i].checked);
 		else c.setAttribute("value", inputs[i].value);
 	});
+
+	// In the app, a tap on an answer of Napkin Math copies it.
+	root.querySelectorAll(".napkin-answer").forEach((a) => ["role", "aria-label"].forEach((n) => a.removeAttribute(n)));
 
 	let stuck = 0;
 	root.querySelectorAll('.block-language-tikz svg animate, script[type="text/tikz"]').forEach((a) => {
