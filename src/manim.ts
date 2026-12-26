@@ -26,8 +26,47 @@ function look(canvas: HTMLCanvasElement, small: CanvasRenderingContext2D): { dra
 	return { drawn, print };
 }
 
+/** Whether a scene has Manim's own black background. The edges tell, because drawings rarely cover most of them. */
+function onBlack(d: Uint8ClampedArray, w: number, h: number): boolean {
+	let black = 0, all = 0;
+	const count = (x: number, y: number) => { const i = (y * w + x) * 4; all++; if (Math.max(d[i], d[i + 1], d[i + 2]) < 12) black++; };
+	for (let x = 0; x < w; x++) { count(x, 0); count(x, h - 1); }
+	for (let y = 0; y < h; y++) { count(0, y); count(w - 1, y); }
+	return black > all / 2;
+}
+
+/**
+ * Makes the black background of a picture see-through, so the page shows behind it.
+ * With `ink`, for light pages, white is drawn in that colour instead, and colours too bright for a light page are darkened.
+ */
+function clearBlack(canvas: HTMLCanvasElement, ink: number[] | null): boolean {
+	const w = canvas.width, h = canvas.height, ctx = canvas.getContext("2d")!;
+	const image = ctx.getImageData(0, 0, w, h), d = image.data;
+	if (!onBlack(d, w, h)) return false;
+	for (let i = 0; i < d.length; i += 4) {
+		const max = Math.max(d[i], d[i + 1], d[i + 2]);
+		d[i + 3] = max;
+		if (!max) continue;
+		// The colour that, drawn this see-through on black, gives what was there.
+		const r = d[i] / max, g = d[i + 1] / max, b = d[i + 2] / max;
+		if (!ink) { d[i] = r * 255; d[i + 1] = g * 255; d[i + 2] = b * 255; continue; }
+		// The part that is white becomes ink. What is left is a pure hue.
+		const white = Math.min(r, g, b), R = r - white + white * ink[0] / 255, G = g - white + white * ink[1] / 255, B = b - white + white * ink[2] / 255;
+		const light = 0.2126 * R ** 2.2 + 0.7152 * G ** 2.2 + 0.0722 * B ** 2.2;
+		const dim = light > 0.3 ? (0.3 / light) ** (1 / 2.2) : 1;
+		d[i] = R * dim * 255;
+		d[i + 1] = G * dim * 255;
+		d[i + 2] = B * dim * 255;
+	}
+	ctx.putImageData(image, 0, 0);
+	return true;
+}
+
+/** How to fit scenes to the page: null keeps them black, and `ink` is the text colour of a light page. */
+export type SceneLook = { ink: number[] | null } | null;
+
 /** Plays every scene, one at a time, and leaves its last picture in the note in place of the player. */
-export async function playManim(host: HTMLElement, maxMs: number, progress: Progress): Promise<string[]> {
+export async function playManim(host: HTMLElement, maxMs: number, fit: SceneLook, progress: Progress): Promise<string[]> {
 	const warnings: string[] = [];
 	const scenes = scenesIn(host), pictures = new Map<HTMLElement, HTMLElement>();
 	const small = document.createElement("canvas");
@@ -94,8 +133,13 @@ export async function playManim(host: HTMLElement, maxMs: number, progress: Prog
 	} finally { progress.skippable(false); }
 	// Only now, because Manim Live stops a scene when the page moves it out of view.
 	pictures.forEach((picture, el) => {
-		const stage = el.querySelector(".manim-live-stage")!;
-		if (picture instanceof HTMLCanvasElement) stage.replaceChildren(picture);
+		const stage = el.querySelector<HTMLElement>(".manim-live-stage")!;
+		if (picture instanceof HTMLCanvasElement) {
+			if (fit && clearBlack(picture, fit.ink)) stage.style.background = "transparent";
+			// Without this, a strip of the stage shows below the picture.
+			stage.style.lineHeight = "0";
+			stage.replaceChildren(picture);
+		}
 		else stage.replaceWith(picture);
 		el.querySelectorAll(".manim-live-bar, .manim-live-error").forEach((e) => e.remove());
 	});

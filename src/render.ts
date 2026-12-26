@@ -131,7 +131,12 @@ export async function renderNote(app: App, file: TFile, md: string, s: ExportSet
 		await nextFrame();
 		const left = await settle(host, s.waitSeconds * 1000, progress);
 		if (left && left !== "TikZ diagrams") warnings.push(`Stopped waiting for ${left}. Some content may be missing.`);
-		if (s.runManim) warnings.push(...await playManim(host, s.waitSeconds * 1000, progress));
+		if (s.runManim) {
+			// Word pages are always white, whatever the theme.
+			const word = s.format === "docx", ink = word ? null : getComputedStyle(host).color.match(/^rgba?\((\d+), (\d+), (\d+)/);
+			const look = !s.manimPage ? null : { ink: wantDark && !word ? null : ink ? ink.slice(1).map(Number) : [0, 0, 0] };
+			warnings.push(...await playManim(host, s.waitSeconds * 1000, look, progress));
+		}
 		else if (hasUnplayedManim(host)) warnings.push("Manim scenes were not drawn. To export their last picture, turn on “Run Manim scenes” in the Note Exporter settings.");
 		if (document.fonts) await withTimeout(document.fonts.ready, 5000, "Fonts").catch(() => {});
 		progress.set("Collecting images…");
