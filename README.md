@@ -64,7 +64,7 @@ Install with BRAT, or copy `main.js`, `manifest.json` and `styles.css` to `<vaul
 
 ## Important Notice
 
-Please keep in mind this is a personal endavour filled with some clanker-slop however any issue reported is always welcome
+Please keep in mind this is a personal endeavour filled with some clanker-slop however any issue reported is always welcome
 
 ## Build
 
