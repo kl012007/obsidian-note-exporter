@@ -8,6 +8,7 @@ import { Progress, sleep } from "./util";
 const W = 160, H = 90;
 /** How long an interactive scene must hold still. It never ends, because it waits for the reader. */
 const STILL_MS = 1000;
+const SKIPPED = "Some Manim scenes were not drawn, because you chose not to wait.";
 
 const scenesIn = (host: HTMLElement) => Array.from(host.querySelectorAll<HTMLElement>(".manim-live"));
 
@@ -26,6 +27,24 @@ function look(canvas: HTMLCanvasElement, small: CanvasRenderingContext2D): { dra
 	return { drawn, print };
 }
 
+function note(text: string): HTMLElement {
+	const e = document.createElement("span");
+	e.className = "note-exporter-missing";
+	e.textContent = text;
+	return e;
+}
+
+/** Leaves only the picture or note of each scene, without the player. A scene that has neither becomes a short placeholder. */
+function clean(host: HTMLElement, pictures: Map<HTMLElement, HTMLElement>) {
+	for (const el of scenesIn(host)) {
+		const picture = pictures.get(el), stage = el.querySelector(".manim-live-stage");
+		if (stage && picture instanceof HTMLCanvasElement) {
+			stage.replaceChildren(picture);
+			el.querySelectorAll(".manim-live-bar, .manim-live-error").forEach((e) => e.remove());
+		} else el.replaceChildren(picture || note("Manim scene"));
+	}
+}
+
 /** Plays every scene, one at a time, and leaves its last picture in the note in place of the player. */
 export async function playManim(host: HTMLElement, maxMs: number, progress: Progress): Promise<string[]> {
 	const warnings: string[] = [];
@@ -34,14 +53,14 @@ export async function playManim(host: HTMLElement, maxMs: number, progress: Prog
 	small.width = W;
 	small.height = H;
 	const ctx = small.getContext("2d", { willReadFrequently: true });
-	if (!ctx) return warnings;
+	if (!ctx) { clean(host, pictures); return warnings; }
 	let skipped = progress.skippable(false);
 	try {
 		for (let i = 0; i < scenes.length; i++) {
 			const el = scenes[i], stage = el.querySelector<HTMLElement>(".manim-live-stage"), canvas = stage?.querySelector("canvas");
 			const button = el.querySelector<HTMLButtonElement>(".manim-live-button"), status = el.querySelector(".manim-live-status");
 			if (!stage || !canvas || !button || !status) { warnings.push("A Manim scene could not be played. Update Note Exporter and Manim Live."); continue; }
-			if (skipped) { warnings.push("Some Manim scenes were not drawn, because you chose not to wait."); break; }
+			if (skipped) { warnings.push(SKIPPED); break; }
 			// The status is only filled in while a scene runs.
 			const running = () => !!status.textContent;
 			const last = document.createElement("canvas"), best = document.createElement("canvas");
@@ -79,13 +98,12 @@ export async function playManim(host: HTMLElement, maxMs: number, progress: Prog
 			progress.skippable(false);
 			const error = el.querySelector(".manim-live-error")?.textContent?.trim();
 			if (error) {
-				const note = document.createElement("span");
-				note.className = "note-exporter-missing";
-				note.textContent = "This Manim scene has an error and could not be drawn.";
-				pictures.set(el, note);
+				pictures.set(el, note("This Manim scene has an error and could not be drawn."));
 				warnings.push(`A Manim scene has an error: ${error.split("\n")[0].slice(0, 200)}`);
 				continue;
 			}
+			// Skipped before anything was drawn, so there is no picture. Going on would repeat the warning.
+			if (skipped && !now.drawn && !most) { warnings.push(SKIPPED); break; }
 			if (late) warnings.push("A Manim scene took too long, so it was exported before it finished. You can raise “Wait for diagrams” in the settings.");
 			if (!now.drawn && !most) warnings.push("A Manim scene is empty.");
 			// Compare with the fullest picture, because a scene can end with only a trace left.
@@ -93,17 +111,19 @@ export async function playManim(host: HTMLElement, maxMs: number, progress: Prog
 		}
 	} finally { progress.skippable(false); }
 	// Only now, because Manim Live stops a scene when the page moves it out of view.
-	pictures.forEach((picture, el) => {
-		const stage = el.querySelector(".manim-live-stage")!;
-		if (picture instanceof HTMLCanvasElement) stage.replaceChildren(picture);
-		else stage.replaceWith(picture);
-		el.querySelectorAll(".manim-live-bar, .manim-live-error").forEach((e) => e.remove());
-	});
+	clean(host, pictures);
 	return warnings;
 }
 
-/** Whether the note has scenes that nobody has played. */
-export const hasUnplayedManim = (host: HTMLElement) => scenesIn(host).some((e) => {
-	const play = e.querySelector<HTMLElement>(".manim-live-play");
-	return !!play && play.style.display !== "none";
-});
+/** Replaces scenes that nobody has played with a placeholder. Returns whether there were any. */
+export function dropUnplayedManim(host: HTMLElement): boolean {
+	const scenes = scenesIn(host), pictures = new Map<HTMLElement, HTMLElement>();
+	for (const el of scenes) {
+		const play = el.querySelector<HTMLElement>(".manim-live-play"), canvas = el.querySelector("canvas");
+		// Autoplay may have finished a scene, so keep that picture. The status is only filled in while a scene runs.
+		const played = play?.style.display === "none" && !el.querySelector(".manim-live-status")?.textContent && !el.querySelector(".manim-live-error")?.textContent;
+		if (played && canvas) pictures.set(el, canvas);
+	}
+	clean(host, pictures);
+	return pictures.size < scenes.length;
+}
