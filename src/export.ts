@@ -1,5 +1,6 @@
 import { App, TFile, normalizePath, resolveSubpath } from "obsidian";
 import { makeDocx } from "./docx";
+import { compile } from "./compile";
 import { LatexOptions, toLatex } from "./latex";
 import { PageDoc, buildPageDoc, standaloneHtml } from "./page";
 import { layoutPages, onPage, outlineOf, sliceElement } from "./paginate";
@@ -10,6 +11,7 @@ import { dropNoteEmbeds, noteHead, plain } from "./note";
 import { isPandocTemplate, partialNames } from "./pandoc";
 import { ExportJob, ExportSettings, PAGE_SIZES, qualityOf } from "./settings";
 import { fixSvg } from "./svg";
+import { isSample, sampleHeadings, sampleInputs } from "./sample";
 import { DEFAULT_TEMPLATE, fillTemplate, templateFiles, templateSource } from "./template";
 import { Progress, bufToBase64, mimeFor, stripControl } from "./util";
 import { ZipEntry, makeZip } from "./zip";
@@ -34,7 +36,17 @@ export async function exportNote(app: App, file: TFile, s: ExportJob, progress: 
 	let warnings: string[] = [];
 	let pages: number | undefined;
 
-	if (s.format === "tex") ({ outputs, warnings } = await latex(app, file, md, s, progress));
+	if (s.format === "tex") {
+		const r = await latex(app, file, md, s, progress);
+		warnings = r.warnings;
+		outputs = [r.files.length > 1 ? { name: name + " (LaTeX).zip", blob: makeZip(r.files) } : { name: name + ".tex", blob: new Blob([r.files[0].data as string], { type: "text/x-tex" }) }];
+	} else if (s.format === "pdf" && s.pdfWith === "latex") {
+		const r = await latex(app, file, md, s, progress);
+		const made = await compile(r.files, s.onlineLatex ? s.onlineLatexUrl : "", progress);
+		warnings = [...r.warnings, ...made.warnings];
+		pages = made.pages;
+		outputs = [{ name: name + ".pdf", blob: new Blob([made.pdf as BlobPart], { type: "application/pdf" }) }];
+	}
 	else {
 		const snap = await renderNote(app, file, fixSvg(md), s, { title: head.title, author }, geo.cw, progress);
 		warnings = snap.warnings;
@@ -129,7 +141,8 @@ async function png(p: PageDoc, title: string, s: ExportSettings, progress: Progr
 	return out;
 }
 
-async function latex(app: App, file: TFile, md: string, s: ExportJob, progress: Progress): Promise<{ outputs: Output[]; warnings: string[] }> {
+/** Returns main.tex, followed by the pictures and template files that it needs. */
+async function latex(app: App, file: TFile, md: string, s: ExportJob, progress: Progress): Promise<{ files: ZipEntry[]; warnings: string[] }> {
 	progress.set("Converting to LaTeX…");
 	const found = s.texTemplate ? app.vault.getAbstractFileByPath(s.texTemplate) : null;
 	const chosen = found instanceof TFile ? found : null;
@@ -139,10 +152,17 @@ async function latex(app: App, file: TFile, md: string, s: ExportJob, progress: 
 	const { title, authors, properties } = noteHead(app, file, s);
 	if (!chosen && !title) template = template.replace(/^\\(title|author|date)\{.*\n/gm, "").replace("\\maketitle\n", authors.length ? "{{author}}\n" : "");
 	const dir = chosen?.parent && chosen.parent.path !== "/" ? chosen.parent.path + "/" : "";
+	const whole = chosen && !pandoc ? await inlineInputs(app, dir, template) : template;
+	const sample = !!chosen && !pandoc && isSample(whole);
+	if (sample) template = whole;
 	const { partials, missing } = pandoc ? await loadPartials(app, dir, template, chosen!.extension) : { partials: new Map<string, string>(), missing: [] };
 	// The template prints the title, so a matching first heading would repeat it.
 	const printed = title && /\{\{\s*title\s*\}\}|\$\s*title\s*\$|\$\{\s*title\s*\}/i.test([template, ...partials.values()].join("\n"));
-	const source = printed && (!titleNeeded(md, title) || !titleNeeded(md, file.basename)) ? withoutTitle(md) : md;
+	const headings = sample ? sampleHeadings(template) : null;
+	let source = (printed || (sample && title)) && (!titleNeeded(md, title) || !titleNeeded(md, file.basename)) ? withoutTitle(md) : md;
+	// In a sample paper the abstract has its own place, so an "Abstract" heading in the note goes there.
+	let abstract = typeof properties.abstract === "string" ? properties.abstract : "";
+	if (sample && !abstract) [source, abstract] = takeAbstract(source);
 
 	const images = new Map<string, TFile | string>();
 	const names = new Map<string, string>();
@@ -155,8 +175,9 @@ async function latex(app: App, file: TFile, md: string, s: ExportJob, progress: 
 		return n;
 	};
 	const options: LatexOptions = {
+		chapters: headings?.chapters,
 		// Pandoc always writes \section, and its templates turn the numbers off themselves.
-		numbered: s.texNumbered || (pandoc && /numbersections/.test([template, ...partials.values()].join("\n"))),
+		numbered: s.texNumbered || !!headings?.numbered || (pandoc && /numbersections/.test([template, ...partials.values()].join("\n"))),
 		footnotes: s.includeFootnotes,
 		svg: (code) => add("svg:" + code, code, "png"),
 		image(target) {
@@ -169,7 +190,7 @@ async function latex(app: App, file: TFile, md: string, s: ExportJob, progress: 
 	const conv = toLatex(await expandEmbeds(app, file, source), options);
 	const filled = fillTemplate(template, {
 		content: conv.body, extra: conv.preamble, paper: s.pageSize, margin: `${s.marginMm}mm${s.landscape ? ",landscape" : ""}`,
-		title, authors, properties, numbered: s.texNumbered, partials, convert: (t) => toLatex(t, options).body,
+		title, authors, properties, numbered: s.texNumbered, partials, abstract: abstract ? toLatex(abstract, options).body : "", convert: (t) => toLatex(t, options).body,
 	});
 	const warnings = [...conv.warnings, ...filled.warnings];
 	if (missing.length) warnings.push(`This Pandoc template includes other files, which were not found next to it: ${missing.join(", ")}. Those parts were left out.`);
@@ -206,18 +227,54 @@ async function latex(app: App, file: TFile, md: string, s: ExportJob, progress: 
 	// Class files, logos and similar that sit next to the template.
 	const named = new Set(Object.values(properties).flat().map(plain));
 	if (chosen) {
-		for (const name of templateFiles(filled.shell)) {
+		// A class or style file can need more files that sit next to it.
+		const queue = templateFiles(filled.shell), seen = new Set<string>();
+		for (let next = queue.shift(); next; next = queue.shift()) {
+			const name = next.replace(/^(\.\/)+/, "");
+			if (seen.has(name)) continue;
+			seen.add(name);
 			let path = normalizePath(dir + name);
 			// A logo or bibliography named in a note property can be anywhere in the vault.
 			if (named.has(name) && !(await app.vault.adapter.exists(path))) path = app.metadataCache.getFirstLinkpathDest(name, file.path)?.path || path;
 			if (path === chosen.path || entries.some((e) => e.name === name)) continue;
 			const st = await app.vault.adapter.stat(path);
-			if (st && st.type === "file") entries.push({ name, data: new Uint8Array(await app.vault.adapter.readBinary(path)) });
+			if (!st || st.type !== "file") continue;
+			const data = new Uint8Array(await app.vault.adapter.readBinary(path));
+			entries.push({ name, data });
+			if (/\.(cls|sty|tex)$/i.test(name)) queue.push(...templateFiles(new TextDecoder().decode(data)));
 		}
 	}
-	if (!entries.length) return { outputs: [{ name: file.basename + ".tex", blob: new Blob([tex], { type: "text/x-tex" }) }], warnings };
-	entries.unshift({ name: "main.tex", data: tex });
-	return { outputs: [{ name: file.basename + " (LaTeX).zip", blob: makeZip(entries) }], warnings };
+	return { files: [{ name: "main.tex", data: tex }, ...entries], warnings };
+}
+
+/** Puts the text of \\input files into a sample paper, because the title or abstract is often in one of them. */
+async function inlineInputs(app: App, dir: string, template: string, depth = 0): Promise<string> {
+	let out = template;
+	if (depth < 5) for (const i of sampleInputs(template).reverse()) {
+		const name = i.name.replace(/^(\.\/)+/, "");
+		if (!name || /[{}\\]/.test(name) || name.startsWith("/") || name.split("/").includes("..")) continue;
+		let text = "";
+		for (const n of [name, name + ".tex"]) {
+			const st = await app.vault.adapter.stat(normalizePath(dir + n));
+			if (st?.type === "file") { text = (await app.vault.adapter.read(normalizePath(dir + n))).replace(/\\endinput[\s\S]*$/, ""); break; }
+		}
+		out = out.slice(0, i.from) + text + "\n" + out.slice(i.to);
+	}
+	return out === template ? out : inlineInputs(app, dir, out, depth + 1);
+}
+
+/** Splits off the part of a note under a heading called "Abstract". */
+function takeAbstract(md: string): [string, string] {
+	const lines = md.split("\n");
+	let fence = false, from = -1, to = lines.length;
+	for (let i = 0; i < lines.length; i++) {
+		if (/^\s*(```|~~~)/.test(lines[i])) fence = !fence;
+		if (fence || !/^#{1,6}\s/.test(lines[i])) continue;
+		if (from >= 0) { to = i; break; }
+		if (/^#{1,6}\s+(abstract|özet)\s*#*\s*$/i.test(lines[i])) from = i;
+	}
+	if (from < 0) return [md, ""];
+	return [[...lines.slice(0, from), ...lines.slice(to)].join("\n"), lines.slice(from + 1, to).join("\n").trim()];
 }
 
 /** Reads the files that a Pandoc template includes with $name()$. Like Pandoc, looks for them next to the template. */

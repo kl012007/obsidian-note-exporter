@@ -45,3 +45,31 @@ export function makeZip(entries: ZipEntry[], type = "application/zip"): Blob {
 	end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
 	return new Blob([...out, ...central, new Uint8Array(end.buffer)] as BlobPart[], { type });
 }
+
+/** Reads a ZIP file. `wanted` decides by name which files to unpack. */
+export async function readZip(b: Uint8Array, wanted: (name: string) => boolean): Promise<{ name: string; data: Uint8Array }[]> {
+	const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+	let end = b.length - 22;
+	while (end >= 0 && v.getUint32(end, true) !== 0x06054b50) end--;
+	if (end < 0) throw new Error("This is not a ZIP file, or it is damaged.");
+	const out: { name: string; data: Uint8Array }[] = [];
+	let at = v.getUint32(end + 16, true), total = 0;
+	for (let n = v.getUint16(end + 10, true); n > 0; n--) {
+		if (v.getUint32(at, true) !== 0x02014b50) throw new Error("The ZIP file is damaged.");
+		const flags = v.getUint16(at + 8, true), method = v.getUint16(at + 10, true), size = v.getUint32(at + 20, true), full = v.getUint32(at + 24, true);
+		const len = v.getUint16(at + 28, true), local = v.getUint32(at + 42, true);
+		const name = new TextDecoder().decode(b.subarray(at + 46, at + 46 + len)).replace(/\\/g, "/");
+		at += 46 + len + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+		if (name.endsWith("/") || !wanted(name)) continue;
+		if (flags & 1) throw new Error("The ZIP file has a password.");
+		if ((total += full) > 100e6) throw new Error("The ZIP file is too large.");
+		const from = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+		const raw = b.slice(from, from + size);
+		if (method === 0) out.push({ name, data: raw });
+		else if (method === 8) {
+			if (typeof DecompressionStream === "undefined") throw new Error("This device can't open ZIP files here. Unzip it first and add the files.");
+			out.push({ name, data: new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer()) });
+		} else throw new Error(`The ZIP file uses a compression that can't be read: ${name}`);
+	}
+	return out;
+}

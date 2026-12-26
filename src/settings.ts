@@ -1,6 +1,7 @@
 import { App, PluginSettingTab, Setting, TFile, normalizePath } from "obsidian";
 import type NoteExporterPlugin from "./main";
-import { pageRows, qualityRows, templateRows, titleRows } from "./options";
+import { onlineRow, pageRows, qualityRows, templateRows, titleRows } from "./options";
+import { FolderSuggest } from "./suggest";
 
 export type Format = "pdf" | "html" | "png" | "docx" | "tex";
 export const FORMATS: Record<Format, string> = {
@@ -11,6 +12,7 @@ export const PAGE_SIZES: Record<string, { label: string; mm: [number, number] }>
 	a5: { label: "A5", mm: [148, 210] }, a3: { label: "A3", mm: [297, 420] },
 };
 
+export const PDF_WITH = { obsidian: "Obsidian’s look", latex: "LaTeX template" };
 export const TITLES = { auto: "Title property or file name", file: "File name", none: "None" };
 export const AUTHORS = { auto: "Author property or my name", settings: "My name", none: "None" };
 
@@ -61,6 +63,11 @@ export interface ExportSettings {
 	/** Path of the chosen LaTeX template, or "" for the built-in one. */
 	texTemplate: string;
 	texNumbered: boolean;
+	/** Whether PDFs look like the note in Obsidian, or are made from LaTeX with the chosen template. */
+	pdfWith: keyof typeof PDF_WITH;
+	/** Whether LaTeX may be sent to a server when this device can't make the PDF itself. */
+	onlineLatex: boolean;
+	onlineLatexUrl: string;
 }
 
 /** The settings for one export. Text typed for a single note is not saved. */
@@ -69,7 +76,7 @@ export interface ExportJob extends ExportSettings { customTitle?: string; custom
 export const DEFAULTS: ExportSettings = {
 	format: "pdf", preferredFormat: "", remember: true, formatCommands: true, hiddenCommands: [], pageSize: "a4", landscape: false, marginMm: 18, fontSize: 14, theme: "light", quality: "2", customDpi: 240, customJpeg: 92,
 	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, includeFootnotes: true, useSnippets: true, folder: "Exports", waitSeconds: 60, runManim: false,
-	fixPaste: true, author: "", templateFolder: "LaTeX templates", texTemplate: "", texNumbered: false,
+	fixPaste: true, author: "", templateFolder: "LaTeX templates", texTemplate: "", texNumbered: false, pdfWith: "obsidian", onlineLatex: false, onlineLatexUrl: "https://latex.ytotech.com",
 };
 
 /** Fills in what is missing from saved settings, which can come from an older version. */
@@ -102,7 +109,10 @@ export class ExportSettingTab extends PluginSettingTab {
 		const rows = { app: this.app, s, save, redraw, once: false };
 		el.empty();
 		new Setting(el).setName("Export folder").setDesc("Folder in your vault where exports are saved. Leave empty to save next to the note.")
-			.addText((t) => t.setPlaceholder("Exports").setValue(s.folder).onChange((v) => { s.folder = v.trim(); save(); }));
+			.addSearch((t) => {
+				t.setPlaceholder("Exports").setValue(s.folder).onChange((v) => { s.folder = v.trim(); save(); });
+				new FolderSuggest(this.app, t.inputEl, (v) => { s.folder = v; save(); });
+			});
 		new Setting(el).setName("Use my theme and CSS snippets").setDesc("Turn this off for a plain look if a theme exports badly. Styles from plugins are always kept.")
 			.addToggle((t) => t.setValue(s.useSnippets).onChange((v) => { s.useSnippets = v; save(); }));
 		new Setting(el).setName("Wait for diagrams").setDesc("Longest time, in seconds, to wait for TikZ, Mermaid and other plugins to finish drawing, and for each Manim scene.")
@@ -129,6 +139,8 @@ export class ExportSettingTab extends PluginSettingTab {
 			.addText((t) => t.setValue(s.author).onChange((v) => { s.author = v.trim(); save(); }));
 		pageRows(el, rows);
 		new Setting(el).setName("Colours").addDropdown((d) => d.addOptions({ light: "Light", dark: "Dark" }).setValue(s.theme).onChange((v) => { s.theme = v as "light" | "dark"; save(); }));
+		new Setting(el).setName("Make PDFs with").setDesc("A LaTeX template needs a LaTeX program on this computer, or the online service below.")
+			.addDropdown((d) => d.addOptions(PDF_WITH).setValue(s.pdfWith).onChange((v) => { s.pdfWith = v as ExportSettings["pdfWith"]; save(); }));
 		qualityRows(el, rows);
 		new Setting(el).setName("Page numbers").setDesc("PDF only.")
 			.addToggle((t) => t.setValue(s.pageNumbers).onChange((v) => { s.pageNumbers = v; save(); }));
@@ -138,8 +150,14 @@ export class ExportSettingTab extends PluginSettingTab {
 			.addSlider((t) => t.setLimits(9, 24, 1).setValue(s.fontSize).setDynamicTooltip().onChange((v) => { s.fontSize = v; save(); }));
 
 		new Setting(el).setName("LaTeX").setHeading();
-		new Setting(el).setName("Template folder").setDesc("Notes, .tex files and Pandoc templates in this folder can be chosen when you export to LaTeX. Put class files and logos next to the template.")
-			.addText((t) => t.setPlaceholder("LaTeX templates").setValue(s.templateFolder).onChange((v) => { s.templateFolder = v.trim(); save(); }));
+		new Setting(el).setName("Template folder").setDesc("Notes, .tex files from journals and Pandoc templates in this folder can be chosen when you export to LaTeX. Keep class files and logos next to the template.")
+			.addSearch((t) => {
+				t.setPlaceholder("LaTeX templates").setValue(s.templateFolder).onChange((v) => { s.templateFolder = v.trim(); save(); });
+				new FolderSuggest(this.app, t.inputEl, (v) => { s.templateFolder = v; save(); redraw(); });
+			});
 		templateRows(el, rows);
+		onlineRow(el, rows);
+		if (s.onlineLatex) new Setting(el).setName("Address of the service").setDesc("Any server that runs LaTeX-on-HTTP, such as your own.")
+			.addText((t) => t.setPlaceholder(DEFAULTS.onlineLatexUrl).setValue(s.onlineLatexUrl).onChange((v) => { s.onlineLatexUrl = /^https?:\/\/\S+$/i.test(v.trim()) ? v.trim() : DEFAULTS.onlineLatexUrl; save(); }));
 	}
 }
