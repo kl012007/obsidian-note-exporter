@@ -50,7 +50,7 @@ Pandoc LaTeX templates work without Pandoc, on mobile too. Put the `.latex` or `
 
 ## Manim
 
-Notes with [Manim Live](https://github.com/kl012007/obsidian-manim-live) scenes can be exported with a picture of each scene. Turn on **Run Manim scenes** in the settings. Every scene is then played once during the export and its last picture is used, or the last full one if the scene fades out. Interactive scenes are shown as they look before anyone touches them. LaTeX exports keep the Python code.
+Notes with [Manim Live](https://github.com/kl012007/obsidian-manim-live) scenes can be exported with a picture of each scene. Turn on **Run Manim scenes** in the settings. Every scene is then played once during the export and its last picture is used, or the last full one if the scene fades out. Interactive scenes are shown as they look before anyone touches them. The black background is replaced by the background of the page, and on a light page white text becomes dark. Scenes that set their own background keep it. To keep every scene black, turn off **Match Manim scenes to the page**. LaTeX exports keep the Python code.
 
 ## Napkin Math
 

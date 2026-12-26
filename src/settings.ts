@@ -57,6 +57,8 @@ export interface ExportSettings {
 	waitSeconds: number;
 	/** Whether to play Manim Live scenes, which runs the code in the note. */
 	runManim: boolean;
+	/** Whether scenes get the background of the page instead of black. */
+	manimPage: boolean;
 	fixPaste: boolean;
 	author: string;
 	templateFolder: string;
@@ -75,7 +77,7 @@ export interface ExportJob extends ExportSettings { customTitle?: string; custom
 
 export const DEFAULTS: ExportSettings = {
 	format: "pdf", preferredFormat: "", remember: true, formatCommands: true, hiddenCommands: [], pageSize: "a4", landscape: false, marginMm: 18, fontSize: 14, theme: "light", quality: "2", customDpi: 240, customJpeg: 92,
-	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, includeFootnotes: true, useSnippets: true, folder: "Exports", waitSeconds: 60, runManim: false,
+	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, includeFootnotes: true, useSnippets: true, folder: "Exports", waitSeconds: 60, runManim: false, manimPage: true,
 	fixPaste: true, author: "", templateFolder: "LaTeX templates", texTemplate: "", texNumbered: false, pdfWith: "obsidian", onlineLatex: false, onlineLatexUrl: "https://latex.ytotech.com",
 };
 
@@ -118,7 +120,9 @@ export class ExportSettingTab extends PluginSettingTab {
 		new Setting(el).setName("Wait for diagrams").setDesc("Longest time, in seconds, to wait for TikZ, Mermaid and other plugins to finish drawing, and for each Manim scene.")
 			.addSlider((t) => t.setLimits(10, 300, 10).setValue(s.waitSeconds).setDynamicTooltip().onChange((v) => { s.waitSeconds = v; save(); }));
 		new Setting(el).setName("Run Manim scenes").setDesc("Play Manim Live scenes while exporting and show the last picture of each. This runs the code in the note, so only export notes that you trust.")
-			.addToggle((t) => t.setValue(s.runManim).onChange((v) => { s.runManim = v; save(); }));
+			.addToggle((t) => t.setValue(s.runManim).onChange((v) => { s.runManim = v; save(); redraw(); }));
+		if (s.runManim) new Setting(el).setName("Match Manim scenes to the page").setDesc("Use the page background instead of black. On a light page, white text becomes dark and bright colors become darker. Scenes that set their own background keep it.")
+			.addToggle((t) => t.setValue(s.manimPage).onChange((v) => { s.manimPage = v; save(); }));
 		new Setting(el).setName("Fix pasted SVG").setDesc("Remove blank lines when you paste SVG code, because Obsidian shows the rest as code otherwise.")
 			.addToggle((t) => t.setValue(s.fixPaste).onChange((v) => { s.fixPaste = v; save(); }));
 
