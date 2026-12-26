@@ -52,6 +52,10 @@ Pandoc LaTeX templates work without Pandoc, on mobile too. Put the `.latex` or `
 
 Notes with [Manim Live](https://github.com/kl012007/obsidian-manim-live) scenes can be exported with a picture of each scene. Turn on **Run Manim scenes** in the settings. Every scene is then played once during the export and its last picture is used, or the last full one if the scene fades out. Interactive scenes are shown as they look before anyone touches them. LaTeX exports keep the Python code.
 
+## Napkin Math
+
+Answers from [Napkin Math](https://github.com/kl012007/obsidian-napkin-math) are exported in every format, for calc blocks and for whole-note sheets. Whole-note sheets need Napkin Math 0.1.1 or later.
+
 This runs the code in the note, so it is off by default. Only use it with notes that you trust.
 
 ## SVG

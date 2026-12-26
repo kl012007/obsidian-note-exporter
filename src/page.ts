@@ -17,6 +17,7 @@ body { background: var(--background-primary) !important; color: var(--text-norma
 .note-exporter-doc .markdown-embed-content, .note-exporter-doc .markdown-embed { max-height: none !important; overflow: visible !important; }
 .note-exporter-doc .markdown-preview-view { overflow: visible !important; height: auto !important; max-height: none !important; }
 .note-exporter-doc mjx-container { overflow: visible !important; }
+.note-exporter-doc .napkin-answer { cursor: auto !important; user-select: text !important; -webkit-user-select: text !important; }
 .note-exporter-missing { display: inline-block; border: 1px dashed currentColor; border-radius: 4px; padding: 2px 8px; opacity: .7; font-size: .9em; }
 .note-exporter-author { color: var(--text-muted); }
 h1 + .note-exporter-author, .el-h1 + .note-exporter-author { margin-top: -0.4em; }

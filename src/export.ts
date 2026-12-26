@@ -7,6 +7,7 @@ import { layoutPages, onPage, outlineOf, sliceElement } from "./paginate";
 import { PdfWriter } from "./pdf";
 import { MAX_PIXELS, canvasBytes, freeCanvas, rasterize } from "./raster";
 import { cleanSource, renderNote, titleNeeded, withoutTitle } from "./render";
+import { answerBlock, answerSheet } from "./napkin";
 import { dropNoteEmbeds, noteHead, plain } from "./note";
 import { isPandocTemplate, partialNames } from "./pandoc";
 import { ExportJob, ExportSettings, PAGE_SIZES, qualityOf } from "./settings";
@@ -27,7 +28,8 @@ export function pageGeometry(s: ExportSettings) {
 }
 
 export async function exportNote(app: App, file: TFile, s: ExportJob, progress: Progress): Promise<ExportResult> {
-	let md = cleanSource(await app.vault.read(file));
+	const source = await app.vault.read(file), viaLatex = s.format === "tex" || (s.format === "pdf" && s.pdfWith === "latex");
+	let md = cleanSource(viaLatex ? answerSheet(app, source) : source);
 	if (!s.includeEmbeds) md = dropNoteEmbeds(app, file, md);
 	const name = file.basename, head = noteHead(app, file, s);
 	const title = head.title || name, author = head.authors.join(", ");
@@ -180,6 +182,7 @@ async function latex(app: App, file: TFile, md: string, s: ExportJob, progress: 
 		numbered: s.texNumbered || !!headings?.numbered || (pandoc && /numbersections/.test([template, ...partials.values()].join("\n"))),
 		footnotes: s.includeFootnotes,
 		svg: (code) => add("svg:" + code, code, "png"),
+		answers: (lang, lines) => answerBlock(app, lang, lines),
 		image(target) {
 			let t = target.split(/[?#]/)[0];
 			try { t = decodeURIComponent(t); } catch { /* as is */ }
@@ -327,7 +330,8 @@ async function expandEmbeds(app: App, file: TFile, md: string, depth = 0): Promi
 		let text = await app.vault.cachedRead(t);
 		const cache = app.metadataCache.getFileCache(t);
 		const part = m[2] && cache ? resolveSubpath(cache, m[2]) : null;
-		text = part ? text.slice(part.start.offset, part.end ? part.end.offset : undefined) : cleanSource(text);
+		// A part always starts and ends with whole lines.
+		text = part ? answerSheet(app, text, part.start.line, part.end ? part.end.line + (part.end.col ? 1 : 0) : undefined) : cleanSource(answerSheet(app, text));
 		out.push("", await expandEmbeds(app, t, text.trim(), depth + 1), "");
 	}
 	return out.join("\n");

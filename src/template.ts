@@ -69,6 +69,12 @@ const NEEDS: Need[] = [
 	[/\\begin\{notebox\}/, "tcolorbox"],
 ];
 
+/** Signs that pdfLaTeX has no letter for. It would leave them out, so an amount would lose its currency. */
+const SIGNS: Record<string, string> = {
+	"₺": "TL\\,", "₹": "Rs\\,", "₽": "RUB\\,", "₴": "UAH\\,", "₪": "ILS\\,", "₿": "BTC\\,", "₸": "KZT\\,", "₼": "AZN\\,", "₾": "GEL\\,", "₲": "PYG\\,", "₵": "GHS\\,",
+	"−": "\\ensuremath{-}", "π": "\\ensuremath{\\pi}", "Ω": "\\ensuremath{\\Omega}", "⅓": "\\ensuremath{\\frac13}", "⅔": "\\ensuremath{\\frac23}", "⅛": "\\ensuremath{\\frac18}", "★": "\\ensuremath{\\star}",
+};
+
 /** Loads only what the note uses, and never loads a package that the template or its class already has. */
 export function packagesFor(body: string, extra: string[], template: string): string {
 	const out = ["\\makeatletter"];
@@ -89,6 +95,9 @@ export function packagesFor(body: string, extra: string[], template: string): st
 		else rest.push(l);
 	}
 	if (/\\begin\{notebox\}/.test(body)) out.push("\\@ifundefined{notebox}{\\tcbuselibrary{breakable}\\newtcolorbox{notebox}[1]{breakable,colback=blue!4!white,colframe=blue!40!black,title={#1}}}{}");
+	const signs = Object.keys(SIGNS).filter((c) => all.includes(c));
+	// A template can have its own way to write a sign, and other LaTeX programs take it from the font.
+	if (signs.length) out.push(`\\ifx\\XeTeXversion\\undefined\\ifx\\directlua\\undefined`, ...signs.map((c) => `\\expandafter\\ifx\\csname u8:\\detokenize{${c}}\\endcsname\\relax\\DeclareUnicodeCharacter{${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}}{${SIGNS[c]}}\\fi`), "\\fi\\fi");
 	if (/\\href|\\url|\\texorpdfstring/.test(all)) load("hyperref");
 	out.push("\\makeatother", ...rest);
 	if (/\\href|\\url|\\texorpdfstring/.test(all) && !/hyperref|hypersetup/.test(template)) out.push("\\hypersetup{hidelinks}");

@@ -19,6 +19,8 @@ class DocxBuilder {
 	pics = 0;
 	skipped = 0;
 	total: number;
+	/** Set when the current paragraph has an answer that belongs on the right-hand side. */
+	tabbed = false;
 	constructor(private p: PageDoc, private progress: Progress, private widthPx: number) {
 		this.total = p.root.querySelectorAll(PICTURE).length;
 	}
@@ -30,7 +32,7 @@ class DocxBuilder {
 	run(text: string, f: Fmt): string {
 		if (!text) return "";
 		const pr = (f.link ? '<w:rStyle w:val="Hyperlink"/>' : "") + (f.code ? '<w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>' : "") +
-			(f.b ? "<w:b/>" : "") + (f.i ? "<w:i/>" : "") + (f.s ? "<w:strike/>" : "") + (f.mark ? '<w:highlight w:val="yellow"/>' : "") + (f.u ? '<w:u w:val="single"/>' : "") +
+			(f.b ? "<w:b/>" : "") + (f.i ? "<w:i/>" : "") + (f.s ? "<w:strike/>" : "") + (f.color ? `<w:color w:val="${f.color}"/>` : "") + (f.mark ? '<w:highlight w:val="yellow"/>' : "") + (f.u ? '<w:u w:val="single"/>' : "") +
 			(f.code ? '<w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/>' : "") + (f.sub ? '<w:vertAlign w:val="subscript"/>' : f.sup ? '<w:vertAlign w:val="superscript"/>' : "");
 		const body = text.split("\n").map((l) => l.split("\t").map((t) => (t ? `<w:t xml:space="preserve">${x(t)}</w:t>` : "")).join("<w:tab/>")).join("<w:br/>");
 		return `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ""}${body}</w:r>`;
@@ -80,6 +82,11 @@ class DocxBuilder {
 		if (e.matches(PICTURE)) return e.closest(".callout-icon, .callout-title .svg-icon") ? "" : this.picture(e);
 		if (tag === "input") return (e as HTMLInputElement).type === "checkbox" ? this.run(e.hasAttribute("checked") ? "☒ " : "☐ ", f) : this.run((e as HTMLInputElement).value, f);
 		const g: Fmt = { ...f };
+		if (e.classList.contains("napkin-comment")) g.color = "808080";
+		if (e.classList.contains("napkin-answer")) {
+			this.tabbed = true;
+			return "<w:r><w:tab/></w:r>" + this.run((e.textContent || "").trim(), { b: e.classList.contains("is-total"), color: e.classList.contains("is-error") ? "808080" : "6F42C1" });
+		}
 		if (tag === "b" || tag === "strong") g.b = true;
 		if (tag === "i" || tag === "em" || tag === "cite") g.i = true;
 		if (tag === "s" || tag === "del" || tag === "strike") g.s = true;
@@ -95,9 +102,11 @@ class DocxBuilder {
 		for (const c of Array.from(e.childNodes)) out += await this.inline(c, g, pre);
 		return ext && out ? `<w:hyperlink r:id="${this.rel("hyperlink", href, true)}">${out}</w:hyperlink>` : out;
 	}
-	para(runs: string, ctx: Ctx, style = "", extra = ""): string {
+	para(runs: string, ctx: Ctx, style = "", extra = "", spacing = ""): string {
+		const tabs = this.tabbed ? `<w:tabs><w:tab w:val="right" w:pos="${Math.round(this.widthPx * 15)}"/></w:tabs>` : "";
+		this.tabbed = false;
 		const pr = (style ? `<w:pStyle w:val="${style}"/>` : "") + (ctx.list && ctx.list.num ? `<w:numPr><w:ilvl w:val="${Math.min(8, ctx.list.level)}"/><w:numId w:val="${ctx.list.num}"/></w:numPr>` : "") +
-			(ctx.quote ? `<w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="BBBBBB"/></w:pBdr>` : "") + (ctx.shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${ctx.shade}"/>` : "") +
+			(ctx.quote ? `<w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="BBBBBB"/></w:pBdr>` : "") + (ctx.shade ? `<w:shd w:val="clear" w:color="auto" w:fill="${ctx.shade}"/>` : "") + tabs + spacing +
 			(ctx.quote || (ctx.list && !ctx.list.num) ? `<w:ind w:left="${(ctx.quote || 0) * 360 + (ctx.list ? (ctx.list.level + 1) * 480 : 0)}"/>` : "") + extra;
 		return `<w:p>${pr ? `<w:pPr>${pr}</w:pPr>` : ""}${runs}</w:p>`;
 	}
@@ -129,6 +138,16 @@ class DocxBuilder {
 		if (tag === "pre") {
 			const code = await this.inline(e.querySelector("code") || e, {}, true);
 			return this.para(code.replace(/<w:br\/><\/w:r>$/, "</w:r>"), { ...ctx, shade: "F2F2F2" }, "Code");
+		}
+		if (e.classList.contains("napkin-sheet")) {
+			// Lines of a calculation belong together, so only the last one has space below it.
+			const lines = Array.from(e.children), shade = e.closest(".napkin-block") ? "F2F2F2" : ctx.shade;
+			let out = "";
+			for (const [i, row] of lines.entries()) {
+				const h = row.classList.contains("is-heading"), c = row.classList.contains("is-comment");
+				out += this.para(await this.kids(row, { ...f, b: h || f.b, color: c ? "808080" : f.color }), { ...ctx, shade }, "", "", i < lines.length - 1 ? '<w:spacing w:after="0"/>' : "");
+			}
+			return out;
 		}
 		if (tag === "ul" || tag === "ol") {
 			this.nums.push(tag === "ol");
