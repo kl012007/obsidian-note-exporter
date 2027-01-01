@@ -10,8 +10,8 @@ body { background: var(--background-primary) !important; color: var(--text-norma
 .note-exporter-doc { position: static !important; width: auto !important; max-width: none !important; height: auto !important; min-height: 0 !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; font-size: var(--font-text-size); background: transparent !important; user-select: text; -webkit-user-select: text; }
 .note-exporter-doc * { animation: none !important; transition: none !important; content-visibility: visible !important; }
 .note-exporter-doc > :first-child { margin-top: 0 !important; }
-.note-exporter-doc img, .note-exporter-doc svg { max-width: 100%; }
-.note-exporter-doc img:not([height]) { height: auto; }
+.note-exporter-doc:not(.is-book) img, .note-exporter-doc:not(.is-book) svg { max-width: 100%; }
+.note-exporter-doc:not(.is-book) img:not([height]) { height: auto; }
 .note-exporter-doc .block-language-tikz svg { height: auto; }
 .note-exporter-doc pre, .note-exporter-doc pre code { white-space: pre-wrap !important; overflow-wrap: anywhere; overflow: visible !important; max-height: none !important; }
 .note-exporter-doc .markdown-embed-content, .note-exporter-doc .markdown-embed { max-height: none !important; overflow: visible !important; }
@@ -201,19 +201,29 @@ function fitWide(root: HTMLElement, width: number) {
 	});
 }
 
+/** The pages of a notebook below each other. On paper, each one starts a new sheet. */
+const BOOK_CSS = `
+.note-exporter-doc.is-book { max-width: none !important; display: flex; flex-direction: column; align-items: center; gap: 24px; }
+.note-exporter-page { box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25), 0 8px 24px -8px rgba(0, 0, 0, 0.35); }
+@media print {
+	.note-exporter-doc.is-book { display: block; }
+	.note-exporter-page { box-shadow: none; margin: 0 auto; break-inside: avoid; break-after: page; }
+}`;
+
 export function standaloneHtml(p: PageDoc, title: string, author: string): string {
-	const body = p.doc.body;
+	const body = p.doc.body, book = p.root.classList.contains("is-book");
 	const style = (body.getAttribute("style") || "").replace(/"/g, "&quot;");
 	return `<!DOCTYPE html>
 <html lang="${escapeHtml(document.documentElement.lang || "en")}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="${book ? `width=${Math.ceil(p.width) + 32}` : "width=device-width, initial-scale=1"}">
 <title>${escapeHtml(title)}</title>${author ? `\n<meta name="author" content="${escapeHtml(author)}">` : ""}
 <style>
 ${p.css.replace(/<\/style/gi, "<\\/style")}
 .note-exporter-doc { max-width: 820px !important; margin: 0 auto !important; padding: 24px 20px !important; box-sizing: border-box; }
-.note-exporter-doc img, .note-exporter-doc svg { max-height: none; }
+.note-exporter-doc:not(.is-book) img, .note-exporter-doc:not(.is-book) svg { max-height: none; }
+${book ? BOOK_CSS : ""}
 @media print {
 	@page { margin: 16mm; }
 	.note-exporter-doc { padding: 0 !important; max-width: none !important; }

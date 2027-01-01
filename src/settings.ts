@@ -16,6 +16,8 @@ export const PDF_WITH = { obsidian: "Obsidian’s look", latex: "LaTeX template"
 export const TITLES = { auto: "Title property or file name", file: "File name", none: "None" };
 export const AUTHORS = { auto: "Author property or my name", settings: "My name", none: "None" };
 
+export const BOOK_LOOKS = { pages: "Like the notebook", text: "Like a note" };
+
 export const QUALITIES = [
 	{ id: "1", label: "Draft", scale: 1, jpeg: 0.8 },
 	{ id: "1.5", label: "Small file", scale: 1.5, jpeg: 0.92 },
@@ -53,6 +55,9 @@ export interface ExportSettings {
 	includeEmbeds: boolean;
 	includeFootnotes: boolean;
 	useSnippets: boolean;
+	/** How notebooks of the Defter plugin are exported, and whether that includes their empty pages. */
+	bookLook: keyof typeof BOOK_LOOKS;
+	bookEmpty: boolean;
 	folder: string;
 	waitSeconds: number;
 	/** Whether to play Manim Live scenes, which runs the code in the note. */
@@ -77,7 +82,7 @@ export interface ExportJob extends ExportSettings { customTitle?: string; custom
 
 export const DEFAULTS: ExportSettings = {
 	format: "pdf", preferredFormat: "", remember: true, formatCommands: true, hiddenCommands: [], pageSize: "a4", landscape: false, marginMm: 18, fontSize: 14, theme: "light", quality: "2", customDpi: 240, customJpeg: 92,
-	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, includeFootnotes: true, useSnippets: true, folder: "Exports", waitSeconds: 60, runManim: false, manimPage: true,
+	pageNumbers: true, titleMode: "auto", authorMode: "auto", includeEmbeds: true, includeFootnotes: true, useSnippets: true, bookLook: "pages", bookEmpty: false, folder: "Exports", waitSeconds: 60, runManim: false, manimPage: true,
 	fixPaste: true, author: "", templateFolder: "LaTeX templates", texTemplate: "", texNumbered: false, pdfWith: "obsidian", onlineLatex: false, onlineLatexUrl: "https://latex.ytotech.com",
 };
 

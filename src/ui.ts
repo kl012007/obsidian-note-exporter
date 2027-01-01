@@ -1,8 +1,9 @@
 import { App, Modal, Notice, Setting, TFile, normalizePath } from "obsidian";
 import type NoteExporterPlugin from "./main";
+import { asPages, isBook } from "./defter";
 import { ExportResult, exportNote } from "./export";
 import { onlineRow, pageRows, qualityRows, templateRows, titleRows } from "./options";
-import { ExportJob, FORMATS, Format, PDF_WITH } from "./settings";
+import { BOOK_LOOKS, ExportJob, FORMATS, Format, PDF_WITH } from "./settings";
 import { STARTER_NOTE } from "./template";
 import { Cancelled, Progress } from "./util";
 
@@ -22,14 +23,19 @@ export class ExportModal extends Modal {
 		const rows = { app: this.app, s, save, redraw, once: true };
 		const note = (text: string) => el.createEl("p", { cls: "setting-item-description", text });
 		new Setting(el).setName("Format").addDropdown((d) => d.addOptions(FORMATS).setValue(s.format).onChange((v) => { s.format = v as Format; save(); redraw(); }));
-		if (s.format === "pdf") new Setting(el).setName("Make the PDF with").addDropdown((d) => d.addOptions(PDF_WITH).setValue(s.pdfWith).onChange((v) => { s.pdfWith = v as ExportJob["pdfWith"]; save(); redraw(); }));
-		const viaLatex = s.format === "pdf" && s.pdfWith === "latex";
-		titleRows(el, rows);
-		if (s.format === "pdf" || s.format === "docx" || s.format === "tex") pageRows(el, rows);
+		const book = isBook(this.app, this.file), pages = asPages(this.app, this.file, s);
+		if (book && (s.format === "pdf" || s.format === "png" || s.format === "html"))
+			new Setting(el).setName("Look").addDropdown((d) => d.addOptions(BOOK_LOOKS).setValue(s.bookLook).onChange((v) => { s.bookLook = v as ExportJob["bookLook"]; save(); redraw(); }));
+		if (pages) new Setting(el).setName("Empty pages").setDesc("Also export the pages that nothing is on.").addToggle((t) => t.setValue(s.bookEmpty).onChange((v) => { s.bookEmpty = v; save(); }));
+		if (s.format === "pdf" && !pages) new Setting(el).setName("Make the PDF with").addDropdown((d) => d.addOptions(PDF_WITH).setValue(s.pdfWith).onChange((v) => { s.pdfWith = v as ExportJob["pdfWith"]; save(); redraw(); }));
+		const viaLatex = s.format === "pdf" && s.pdfWith === "latex" && !pages;
+		if (!pages) titleRows(el, rows);
+		if ((s.format === "pdf" && !pages) || s.format === "docx" || s.format === "tex") pageRows(el, rows);
 		if ((s.format === "pdf" && !viaLatex) || s.format === "png" || s.format === "html")
 			new Setting(el).setName("Colours").addDropdown((d) => d.addOptions({ light: "Light", dark: "Dark" }).setValue(s.theme).onChange((v) => { s.theme = v as "light" | "dark"; save(); }));
 		if ((s.format === "pdf" && !viaLatex) || s.format === "png") qualityRows(el, rows);
-		if (s.format === "html") note("One file that works offline. Open it in Safari and choose Print to get a PDF with vector text.");
+		if (pages) note(s.format === "pdf" ? "Each page gets a page of its own, in its real size." : s.format === "png" ? "Each page becomes a picture of its own." : "One file with all pages, which works offline.");
+		else if (s.format === "html") note("One file that works offline. Open it in Safari and choose Print to get a PDF with vector text.");
 		if (s.format === "docx") note("Text and tables can be edited. Equations and diagrams are added as pictures.");
 		if (s.format === "tex" || viaLatex) {
 			templateRows(el, rows).addExtraButton((b) => b.setIcon("file-plus").setTooltip("New template").onClick(() => { this.close(); void newTemplate(this.plugin); }));

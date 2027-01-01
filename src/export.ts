@@ -3,11 +3,12 @@ import { makeDocx } from "./docx";
 import { compile } from "./compile";
 import { LatexOptions, toLatex } from "./latex";
 import { PageDoc, buildPageDoc, standaloneHtml } from "./page";
-import { layoutPages, onPage, outlineOf, sliceElement } from "./paginate";
+import { Layout, layoutPages, onPage, outlineOf, sliceElement } from "./paginate";
 import { PdfWriter } from "./pdf";
 import { MAX_PIXELS, canvasBytes, freeCanvas, rasterize } from "./raster";
-import { cleanSource, renderNote, titleNeeded, withoutTitle } from "./render";
+import { cleanSource, renderBook, renderNote, titleNeeded, withoutTitle } from "./render";
 import { answerBlock, answerSheet } from "./napkin";
+import { BookPage, asPages } from "./defter";
 import { dropNoteEmbeds, noteHead, plain } from "./note";
 import { isPandocTemplate, partialNames } from "./pandoc";
 import { ExportJob, ExportSettings, PAGE_SIZES, qualityOf } from "./settings";
@@ -28,7 +29,8 @@ export function pageGeometry(s: ExportSettings) {
 }
 
 export async function exportNote(app: App, file: TFile, s: ExportJob, progress: Progress): Promise<ExportResult> {
-	const source = await app.vault.read(file), viaLatex = s.format === "tex" || (s.format === "pdf" && s.pdfWith === "latex");
+	const book = asPages(app, file, s);
+	const source = await app.vault.read(file), viaLatex = s.format === "tex" || (s.format === "pdf" && s.pdfWith === "latex" && !book);
 	let md = cleanSource(viaLatex ? answerSheet(app, source) : source);
 	if (!s.includeEmbeds) md = dropNoteEmbeds(app, file, md);
 	const name = file.basename, head = noteHead(app, file, s);
@@ -42,12 +44,23 @@ export async function exportNote(app: App, file: TFile, s: ExportJob, progress: 
 		const r = await latex(app, file, md, s, progress);
 		warnings = r.warnings;
 		outputs = [r.files.length > 1 ? { name: name + " (LaTeX).zip", blob: makeZip(r.files) } : { name: name + ".tex", blob: new Blob([r.files[0].data as string], { type: "text/x-tex" }) }];
-	} else if (s.format === "pdf" && s.pdfWith === "latex") {
+	} else if (viaLatex) {
 		const r = await latex(app, file, md, s, progress);
 		const made = await compile(r.files, s.onlineLatex ? s.onlineLatexUrl : "", progress);
 		warnings = [...r.warnings, ...made.warnings];
 		pages = made.pages;
 		outputs = [{ name: name + ".pdf", blob: new Blob([made.pdf as BlobPart], { type: "application/pdf" }) }];
+	}
+	else if (book) {
+		const snap = await renderBook(app, file, s, progress);
+		warnings = snap.warnings;
+		pages = snap.pages.length;
+		progress.set("Laying out…");
+		const p = await buildPageDoc(app, snap, Math.ceil(Math.max(...snap.pages.map((x) => x.w))), Infinity, s.fontSize, s.useSnippets);
+		try {
+			if (s.format === "html") outputs = [{ name: name + ".html", blob: new Blob([standaloneHtml(p, name, author)], { type: "text/html" }) }];
+			else { const r = await bookPages(p, snap.pages, name, author, s, progress); warnings.push(...r.warnings); outputs = r.outputs; }
+		} finally { p.destroy(); }
 	}
 	else {
 		const snap = await renderNote(app, file, fixSvg(md), s, { title: head.title, author }, geo.cw, progress);
@@ -113,6 +126,43 @@ export async function pdf(p: PageDoc, meta: { title: string; author: string }, s
 	}
 	return { blob: out.finish(meta, outlineOf(layout, geo.margin)), pages: total, warnings };
 }
+
+/** A PDF or pictures in which each page of a notebook keeps its own size. */
+async function bookPages(p: PageDoc, pages: BookPage[], name: string, author: string, s: ExportSettings, progress: Progress): Promise<{ outputs: Output[]; warnings: string[] }> {
+	const quality = qualityOf(s), warnings: string[] = [], outputs: Output[] = [], asPdf = s.format === "pdf";
+	const top = p.root.getBoundingClientRect().top;
+	const boxes = Array.from(p.root.children).map((e) => { const r = e.getBoundingClientRect(); return { y0: r.top - top, y1: r.bottom - top, w: Math.round(r.width), h: Math.round(r.height) }; });
+	const layout: Layout = { ...layoutPages(p, Infinity, asPdf), slices: boxes };
+	const out = new PdfWriter(boxes[0].w, boxes[0].h);
+	let lowest = quality.scale;
+	for (const [i, { y0, y1, w, h }] of boxes.entries()) {
+		progress.check();
+		progress.set(`Drawing page ${i + 1} of ${boxes.length}…`);
+		const scale = Math.min(quality.scale, Math.sqrt(MAX_PIXELS / (w * h)));
+		lowest = Math.min(lowest, scale);
+		const part = sliceElement(p, y0, y1);
+		part.el.style.width = w + "px";
+		let c: HTMLCanvasElement;
+		// A PDF has no see-through parts, so the corners of a cover get white paper behind them.
+		try { c = await rasterize(p, part.el, w, h, scale, asPdf ? "#ffffff" : null); } finally { part.done(); }
+		if (asPdf) out.addPage({ jpeg: await canvasBytes(c, "image/jpeg", quality.jpeg), pxW: c.width, pxH: c.height, size: { w, h }, ...onPage(layout, i, 0, 0) });
+		else outputs.push({ name: `${boxes.length > 1 ? `${name} ${String(i + 1).padStart(String(boxes.length).length, "0")} - ${fileName(pages[i].title)}` : name}.png`, blob: new Blob([await canvasBytes(c, "image/png") as BlobPart], { type: "image/png" }) });
+		freeCanvas(c);
+	}
+	if (lowest < quality.scale) warnings.push(`Some pages were drawn at ${Math.round(lowest * 96)} dpi, the most this device can handle at their size. You asked for ${Math.round(quality.scale * 96)} dpi.`);
+	if (asPdf) {
+		const several = new Set(pages.map((x) => x.part)).size > 1;
+		const outline = pages.flatMap((x, page) => [
+			...(several && x.part !== pages[page - 1]?.part ? [{ title: x.part, level: 1, page, y: 0 }] : []),
+			{ title: x.title, level: several ? 2 : 1, page, y: 0 },
+		]);
+		outputs.push({ name: name + ".pdf", blob: out.finish({ title: name, author }, outline) });
+	}
+	return { outputs, warnings };
+}
+
+/** Without the signs that can't be in the name of a file. */
+const fileName = (text: string) => text.replace(/[\\/:*?"<>|#^[\]]+/g, "-").trim();
 
 async function png(p: PageDoc, title: string, s: ExportSettings, progress: Progress): Promise<Output[]> {
 	const pad = 24, scale = qualityOf(s).scale;

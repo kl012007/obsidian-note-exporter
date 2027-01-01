@@ -1,4 +1,5 @@
 import { App, Component, MarkdownRenderer, Platform, TFile, loadMathJax, requestUrl } from "obsidian";
+import { BookPage, drawBook } from "./defter";
 import { hasUnplayedManim, playManim } from "./manim";
 import { ExportSettings, qualityOf } from "./settings";
 import { Progress, bufToBase64, mimeFor, nextFrame, sleep, withTimeout, escapeHtml } from "./util";
@@ -91,25 +92,8 @@ async function settle(host: HTMLElement, maxMs: number, progress: Progress): Pro
 	} finally { obs.disconnect(); progress.skippable(false); }
 }
 
-export async function renderNote(app: App, file: TFile, md: string, s: ExportSettings, head: { title: string; author: string }, widthPx: number, progress: Progress): Promise<Snapshot> {
-	const warnings: string[] = [];
-	const comp = new Component();
-	comp.load();
-	const body = document.body;
-	const wasDark = body.classList.contains("theme-dark");
-	const wantDark = s.theme === "dark";
-	const swap = wasDark !== wantDark;
-	const setTheme = (dark: boolean) => { body.classList.toggle("theme-dark", dark); body.classList.toggle("theme-light", !dark); };
-	let releaseTex = () => {};
-	const host = document.createElement("div");
-	host.className = "note-exporter-host markdown-preview-view markdown-rendered";
-	host.style.width = widthPx + "px";
-	try {
-		await loadMathJax().catch(() => {});
-		releaseTex = captureTex();
-		// Mermaid and others read the theme while they draw, so switch before rendering.
-		if (swap) setTheme(wantDark);
-		progress.set("Rendering…");
+export function renderNote(app: App, file: TFile, md: string, s: ExportSettings, head: { title: string; author: string }, widthPx: number, progress: Progress): Promise<Snapshot> {
+	return render(app, file, s, widthPx, progress, NOTE, async (host, comp) => {
 		const own = !head.title || !titleNeeded(md, head.title);
 		// A heading with the file name would repeat the title that was chosen instead.
 		await MarkdownRenderer.render(app, own || titleNeeded(md, file.basename) ? md : withoutTitle(md), host, file.path, comp);
@@ -127,7 +111,47 @@ export async function renderNote(app: App, file: TFile, md: string, s: ExportSet
 			if (above) above.after(by); else host.prepend(by);
 		}
 		// Attach only now, in one step: TikZJax loses diagrams that enter the page more than once.
-		body.appendChild(host);
+		document.body.appendChild(host);
+	});
+}
+
+/** The pages of a notebook of Defter below each other, as they look there. */
+export async function renderBook(app: App, file: TFile, s: ExportSettings, progress: Progress): Promise<Snapshot & { pages: BookPage[] }> {
+	let drawn: BookPage[] = [], pages: BookPage[] = [];
+	const snap = await render(app, file, s, 0, progress, "", async (host, comp) => {
+		// Pages are measured while they are drawn.
+		document.body.appendChild(host);
+		drawn = await drawBook(app, file, host, comp, {
+			empty: s.bookEmpty, scale: qualityOf(s).scale,
+			progress: (done, all) => { progress.check(); progress.set(`Drawing page ${done + 1} of ${all}…`); },
+		});
+	}, () => { pages = drawn.map(({ title, part, w, h }) => ({ title, part, w, h })); });
+	return { ...snap, pages };
+}
+
+const NOTE = "markdown-preview-view markdown-rendered";
+
+/** Draws something on the screen, behind the cover, and takes a copy once it is finished. */
+async function render(app: App, file: TFile, s: ExportSettings, widthPx: number, progress: Progress, look: string, draw: (host: HTMLElement, comp: Component) => Promise<void>, done?: () => void): Promise<Snapshot> {
+	const warnings: string[] = [];
+	const comp = new Component();
+	comp.load();
+	const body = document.body;
+	const wasDark = body.classList.contains("theme-dark");
+	const wantDark = s.theme === "dark";
+	const swap = wasDark !== wantDark;
+	const setTheme = (dark: boolean) => { body.classList.toggle("theme-dark", dark); body.classList.toggle("theme-light", !dark); };
+	let releaseTex = () => {};
+	const host = document.createElement("div");
+	host.className = `note-exporter-host ${look}`.trim();
+	if (widthPx) host.style.width = widthPx + "px";
+	try {
+		await loadMathJax().catch(() => {});
+		releaseTex = captureTex();
+		// Mermaid and others read the theme while they draw, so switch before rendering.
+		if (swap) setTheme(wantDark);
+		progress.set("Rendering…");
+		await draw(host, comp);
 		await nextFrame();
 		const left = await settle(host, s.waitSeconds * 1000, progress);
 		if (left && left !== "TikZ diagrams") warnings.push(`Stopped waiting for ${left}. Some content may be missing.`);
@@ -143,7 +167,8 @@ export async function renderNote(app: App, file: TFile, md: string, s: ExportSet
 		if (!s.includeFootnotes) host.querySelectorAll(".footnote-ref, .footnotes").forEach((e) => e.remove());
 		const drawn = s.format === "pdf" || s.format === "png";
 		const maxImage = drawn && !Platform.isMobile ? Math.max(2000, Math.round(widthPx * qualityOf(s).scale)) : 2000;
-		const root = await snapshot(app, file, host, warnings, progress, maxImage);
+		done?.();
+		const root = await snapshot(app, file, host, look, warnings, progress, maxImage);
 		return {
 			root, warnings,
 			bodyClass: body.className.split(/\s+/).filter((c) => !/^(is-(mobile|phone|tablet|ios|android|focused|fullscreen|hidden-frameless|frameless|maximized|translucent)|mod-(macos|windows|linux)|show-.*|emulate-mobile)$/.test(c)).join(" "),
@@ -163,9 +188,9 @@ const REMOVE = [
 	"mjx-assistive-mml", ".note-exporter-skip",
 ].join(",");
 
-async function snapshot(app: App, file: TFile, host: HTMLElement, warnings: string[], progress: Progress, maxImage: number): Promise<HTMLElement> {
+async function snapshot(app: App, file: TFile, host: HTMLElement, look: string, warnings: string[], progress: Progress, maxImage: number): Promise<HTMLElement> {
 	const root = host.cloneNode(true) as HTMLElement;
-	root.className = "note-exporter-doc markdown-preview-view markdown-rendered";
+	root.className = `note-exporter-doc ${look || "is-book"}`;
 	root.removeAttribute("style");
 
 	// Cloning loses canvas pixels and the live state of form fields.

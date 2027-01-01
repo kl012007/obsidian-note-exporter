@@ -1,4 +1,5 @@
-import { Editor, Notice, Plugin, TAbstractFile, TFile } from "obsidian";
+import { Editor, EventRef, Menu, Notice, Plugin, TAbstractFile, TFile } from "obsidian";
+import { openNote } from "./defter";
 import { importTemplate } from "./importer";
 import { DEFAULTS, ExportJob, ExportSettingTab, ExportSettings, FORMATS, Format, loadSettings } from "./settings";
 import { fixPastedSvg, fixSvg, inFence } from "./svg";
@@ -11,8 +12,8 @@ export default class NoteExporterPlugin extends Plugin {
 		this.settings = loadSettings(await this.loadData());
 		this.addSettingTab(new ExportSettingTab(this.app, this));
 		this.addRibbonIcon("file-output", "Export note", () => {
-			const f = this.app.workspace.getActiveFile();
-			if (f && f.extension === "md") new ExportModal(this.app, this, f).open();
+			const f = openNote(this.app);
+			if (f) new ExportModal(this.app, this, f).open();
 			else new Notice("Open a note first.");
 		});
 		this.addCommand({ id: "export", name: "Export current note…", checkCallback: (c) => this.withNote(c, (f) => new ExportModal(this.app, this, f).open()) });
@@ -37,9 +38,12 @@ export default class NoteExporterPlugin extends Plugin {
 			},
 		});
 		this.registerEvent(this.app.workspace.on("editor-paste", (evt, ed) => this.pasteSvg(evt, ed)));
-		this.registerEvent(this.app.workspace.on("file-menu", (menu, f: TAbstractFile) => {
+		const inMenu = (menu: Menu, f: TAbstractFile) => {
 			if (f instanceof TFile && f.extension === "md") menu.addItem((i) => i.setTitle("Export note…").setIcon("file-output").setSection("action").onClick(() => new ExportModal(this.app, this, f).open()));
-		}));
+		};
+		this.registerEvent(this.app.workspace.on("file-menu", inMenu));
+		// The menus of notebooks on the shelf of Defter.
+		this.registerEvent((this.app.workspace as unknown as { on(name: string, run: typeof inMenu): EventRef }).on("defter:menu", inMenu));
 	}
 
 	exportFile(f: TFile, over: Partial<ExportJob> = {}) { return runExport(this, f, { ...this.settings, ...over }); }
@@ -61,8 +65,8 @@ export default class NoteExporterPlugin extends Plugin {
 	}
 
 	private withNote(checking: boolean, run: (f: TFile) => void): boolean {
-		const f = this.app.workspace.getActiveFile();
-		if (!f || f.extension !== "md") return false;
+		const f = openNote(this.app);
+		if (!f) return false;
 		if (!checking) run(f);
 		return true;
 	}

@@ -5,7 +5,11 @@ import { base64ToBytes } from "./util";
 export interface TextItem { text: string; x: number; y: number; w: number; h: number }
 export interface LinkItem { x: number; y: number; w: number; h: number; url?: string; dest?: { page: number; y: number } }
 export interface OutlineItem { title: string; level: number; page: number; y: number }
-export interface PdfPage { jpeg: Uint8Array; pxW: number; pxH: number; text: TextItem[]; links: LinkItem[] }
+export interface PdfPage {
+	jpeg: Uint8Array; pxW: number; pxH: number; text: TextItem[]; links: LinkItem[];
+	/** In CSS px, if it isn't as large as the others. */
+	size?: { w: number; h: number };
+}
 
 const K = 72 / 96;
 const n = (v: number) => (Math.round(v * 100) / 100).toString();
@@ -32,7 +36,7 @@ export class PdfWriter {
 	private offsets: number[] = [];
 	private enc = new TextEncoder();
 	private pageIds: number[] = [];
-	private pageLinks: { ids: number; links: LinkItem[] }[] = [];
+	private pageLinks: { ids: number; links: LinkItem[]; h: number }[] = [];
 	private fontId: number;
 	private pagesId: number;
 
@@ -82,7 +86,7 @@ export class PdfWriter {
 
 	addPage(p: PdfPage) {
 		const img = this.add(`<< /Type /XObject /Subtype /Image /Width ${p.pxW} /Height ${p.pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.length} >>`, p.jpeg);
-		const W = this.w * K, H = this.h * K;
+		const W = (p.size?.w ?? this.w) * K, H = (p.size?.h ?? this.h) * K;
 		let c = `q ${n(W)} 0 0 ${n(H)} 0 0 cm /I Do Q\n`;
 		if (p.text.length) {
 			c += "BT 3 Tr\n";
@@ -99,13 +103,13 @@ export class PdfWriter {
 		const page = this.reserve();
 		const annots = this.reserve();
 		this.pageIds.push(page);
-		this.pageLinks.push({ ids: annots, links: p.links });
+		this.pageLinks.push({ ids: annots, links: p.links, h: p.size?.h ?? this.h });
 		this.obj(page, `<< /Type /Page /Parent ${this.pagesId} 0 R /MediaBox [0 0 ${n(W)} ${n(H)}] /Resources << /XObject << /I ${img} 0 R >> /Font << /F ${this.fontId} 0 R >> >> /Contents ${content} 0 R /Annots ${annots} 0 R >>`);
 	}
 
 	private dest(page: number, y: number): string {
 		const id = this.pageIds[Math.max(0, Math.min(page, this.pageIds.length - 1))];
-		return `[${id} 0 R /XYZ 0 ${n((this.h - Math.max(0, y - 8)) * K)} null]`;
+		return `[${id} 0 R /XYZ 0 ${n(((this.pageLinks[page]?.h ?? this.h) - Math.max(0, y - 8)) * K)} null]`;
 	}
 
 	private writeOutline(items: OutlineItem[]): number {
@@ -133,9 +137,9 @@ export class PdfWriter {
 	}
 
 	finish(meta: { title: string; author: string }, outline: OutlineItem[]): Blob {
-		for (const { ids, links } of this.pageLinks) {
+		for (const { ids, links, h } of this.pageLinks) {
 			const parts = links.map((l) => {
-				const r = `[${n(l.x * K)} ${n((this.h - l.y - l.h) * K)} ${n((l.x + l.w) * K)} ${n((this.h - l.y) * K)}]`;
+				const r = `[${n(l.x * K)} ${n((h - l.y - l.h) * K)} ${n((l.x + l.w) * K)} ${n((h - l.y) * K)}]`;
 				const act = l.url ? `/A << /S /URI /URI ${uri(l.url)} >>` : `/Dest ${this.dest(l.dest!.page, l.dest!.y)}`;
 				return `<< /Type /Annot /Subtype /Link /Rect ${r} /Border [0 0 0] ${act} >>`;
 			});

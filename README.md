@@ -61,6 +61,17 @@ This runs the code in the note, so it is off by default. Only use it with notes 
 
 Answers from [Napkin Math](https://github.com/kl012007/obsidian-napkin-math) are exported in every format, for calc blocks and for whole-note sheets. Whole-note sheets need Napkin Math 0.1.1 or later.
 
+## Defter
+
+Notebooks and inserts of [Defter](https://github.com/kl012007/obsidian-tn-defter) are exported as they look there, with their paper, drawings, stickers and sticky notes. Open one and tap the export icon, or choose **Export note…** in its menu on the shelf. Export the note of a notebook to get its cover and everything in it.
+
+- **PDF:** each page keeps its real size, and its text can be searched and copied. To print it, choose *actual size*.
+- **PNG:** a picture for each page. **HTML:** all pages in one file.
+- **Empty pages** are left out, unless you turn them on in the export window.
+- **Look** set to **Like a note** gives the text as an ordinary note. Word and LaTeX always do that, as they are for editing.
+
+This needs Defter 1.2.0 or later.
+
 ## SVG
 
 SVG code with blank lines shows up as code in Obsidian. The plugin fixes this when you paste SVG and when you export. For older notes, run **Fix SVG code in this note**.
